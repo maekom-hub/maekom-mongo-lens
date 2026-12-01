@@ -181,9 +181,13 @@ object DateMacroUiHelper {
             val wasVisible = isVisible
             if (info == null) {
                 isVisible = false
+                toolTipText = null
+                detailLabel.toolTipText = null
             } else {
                 tzBadgeLabel.text = info.badgeText
                 detailLabel.text = info.detailText
+                toolTipText = info.fullText
+                detailLabel.toolTipText = info.fullText
                 isVisible = true
             }
             revalidate()
@@ -395,13 +399,23 @@ object DateMacroUiHelper {
      */
     class DateMacroExtendableField(
         initialText: String = "",
-        private val onTextChanged: (String) -> Unit = {}
+        private val onTextChanged: (String) -> Unit = {},
+        private val onRangePresetSelected: ((DateMacroResolver.RangePreset) -> Unit)? = null
     ) : ExtendableTextField(initialText) {
 
         private var suppressPopupTrigger = false
-        private val macroPopup = DateMacroInlinePopup { token ->
-            insertMacroAtCaret(token)
-        }
+        private val macroPopup = DateMacroAutoCompletePopup(
+            onSelectRange = { preset ->
+                if (onRangePresetSelected != null) {
+                    SwingUtilities.invokeLater { onRangePresetSelected.invoke(preset) }
+                } else {
+                    insertMacroAtCaret(preset.startMacro)
+                }
+            },
+            onSelectSingle = { _, token ->
+                insertMacroAtCaret(token)
+            }
+        )
 
         init {
             emptyText.text = I18n.t("join.dialog.condValueHint")
@@ -467,25 +481,19 @@ object DateMacroUiHelper {
         }
 
         private fun insertMacroAtCaret(token: String) {
-            suppressPopupTrigger = true
-            try {
-                val cur = (text as String?).orEmpty()
-                val pos = caretPosition.coerceIn(0, cur.length)
-                val prefixPair = extractHashPrefixBeforeCaret(cur, pos)
-                val updated = if (prefixPair != null) {
-                    cur.substring(0, prefixPair.first) + token + cur.substring(pos)
-                } else if (cur.isBlank()) {
-                    token
-                } else {
-                    cur.substring(0, pos) + token + cur.substring(pos)
+            SwingUtilities.invokeLater {
+                suppressPopupTrigger = true
+                try {
+                    val cur = (text as String?).orEmpty()
+                    val pos = caretPosition.coerceIn(0, cur.length)
+                    val res = DateMacroResolver.buildContextAwareSingleInsertion(cur, pos, operator = null, macroToken = token)
+                    text = res.updatedText
+                    caretPosition = res.nextCaretOffset.coerceIn(0, res.updatedText.length)
+                    requestFocusInWindow()
+                } finally {
+                    suppressPopupTrigger = false
+                    onTextChanged((text as String?).orEmpty())
                 }
-                val nextCaret = if (prefixPair != null) prefixPair.first + token.length else if (cur.isBlank()) token.length else pos + token.length
-                text = updated
-                caretPosition = nextCaret.coerceIn(0, updated.length)
-                requestFocusInWindow()
-            } finally {
-                suppressPopupTrigger = false
-                onTextChanged((text as String?).orEmpty())
             }
         }
     }
@@ -497,13 +505,35 @@ object DateMacroUiHelper {
     class FilterEditorMacroController(
         private val project: Project,
         private val filterEditor: MongoJsonEditor,
-        private val previewBar: DateMacroPreviewBar
+        private val previewBar: DateMacroPreviewBar,
+        private val defaultDateFieldSupplier: () -> String = { "created_at" }
     ) {
         private var suppressTrigger = false
 
-        private val macroPopup = DateMacroInlinePopup { token ->
-            insertMacroIntoEditor(token)
-        }
+        private val macroPopup = DateMacroAutoCompletePopup(
+            onSelectRange = { preset ->
+                insertContextAwareIntoEditor { text, offset ->
+                    DateMacroResolver.buildContextAwareRangeInsertion(
+                        text = text,
+                        caretOffset = offset,
+                        startMacro = preset.startMacro,
+                        endMacro = preset.endMacro,
+                        defaultDateField = defaultDateFieldSupplier()
+                    )
+                }
+            },
+            onSelectSingle = { operator, token ->
+                insertContextAwareIntoEditor { text, offset ->
+                    DateMacroResolver.buildContextAwareSingleInsertion(
+                        text = text,
+                        caretOffset = offset,
+                        operator = operator,
+                        macroToken = token,
+                        defaultDateField = defaultDateFieldSupplier()
+                    )
+                }
+            }
+        )
 
         val inlineClockButton: JButton = JButton(createClockIcon(hovered = false)).apply {
             rolloverIcon = createClockIcon(hovered = true)
@@ -581,36 +611,32 @@ object DateMacroUiHelper {
             inlineClockButton.toolTipText = I18n.t("macro.icon.tooltip")
         }
 
-        private fun insertMacroIntoEditor(token: String) {
-            val ed = filterEditor.editor as? EditorEx
-            suppressTrigger = true
-            try {
-                if (ed != null && !ed.isDisposed && !project.isDisposed) {
-                    val doc = ed.document
-                    val text = (doc.text as String?).orEmpty()
-                    val offset = ed.caretModel.offset.coerceIn(0, text.length)
-                    val prefixPair = extractHashPrefixBeforeCaret(text, offset)
-                    WriteCommandAction.runWriteCommandAction(project) {
-                        if (prefixPair != null) {
-                            doc.replaceString(prefixPair.first, offset, token)
-                            ed.caretModel.moveToOffset(prefixPair.first + token.length)
-                        } else if (text.isBlank()) {
-                            val snippet = """{ "created_at": { "${'$'}gte": $token } }"""
-                            doc.setText(snippet)
-                            ed.caretModel.moveToOffset(snippet.length - 4)
-                        } else {
-                            doc.insertString(offset, token)
-                            ed.caretModel.moveToOffset(offset + token.length)
+        private fun insertContextAwareIntoEditor(
+            builder: (text: String, offset: Int) -> DateMacroResolver.ContextInsertionResult
+        ) {
+            SwingUtilities.invokeLater {
+                val ed = filterEditor.editor as? EditorEx
+                suppressTrigger = true
+                try {
+                    if (ed != null && !ed.isDisposed && !project.isDisposed) {
+                        val doc = ed.document
+                        val text = (doc.text as String?).orEmpty()
+                        val offset = ed.caretModel.offset.coerceIn(0, text.length)
+                        val res = builder(text, offset)
+                        WriteCommandAction.runWriteCommandAction(project) {
+                            doc.setText(res.updatedText)
+                            ed.caretModel.moveToOffset(res.nextCaretOffset.coerceIn(0, res.updatedText.length))
                         }
+                        ed.contentComponent.requestFocusInWindow()
+                    } else {
+                        val cur = filterEditor.safeText()
+                        val res = builder(cur, cur.length)
+                        filterEditor.text = res.updatedText
                     }
-                    ed.contentComponent.requestFocusInWindow()
-                } else {
-                    val cur = filterEditor.safeText()
-                    filterEditor.text = if (cur.isEmpty()) """{ "created_at": { "${'$'}gte": $token } }""" else "$cur $token"
+                } finally {
+                    suppressTrigger = false
+                    previewBar.updateForText(filterEditor.safeText())
                 }
-            } finally {
-                suppressTrigger = false
-                previewBar.updateForText(filterEditor.safeText())
             }
         }
     }

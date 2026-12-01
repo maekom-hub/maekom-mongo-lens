@@ -1,6 +1,6 @@
 # Maekom Mongo Lens
 
-[![Version](https://img.shields.io/badge/version-v0.3.3-blue.svg)](https://github.com/maekom-hub/maekom-mongo-lens/releases)
+[![Version](https://img.shields.io/badge/version-v0.3.4-blue.svg)](https://github.com/maekom-hub/maekom-mongo-lens/releases)
 [![IntelliJ IDEA](https://img.shields.io/badge/IntelliJ%20IDEA-2024.2%2B-purple.svg)](https://www.jetbrains.com/idea/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](./LICENSE)
 
@@ -20,7 +20,7 @@
 
 | Item | Specification |
 | :--- | :--- |
-| **Version** | `0.3.3` |
+| **Version** | `0.3.4` |
 | **IntelliJ IDEA** | `2024.2+` (Community / Ultimate — matches `sinceBuild = "242"`) |
 | **Java Runtime (JBR)** | Minimum `JDK 17` / Recommended `JDK 21` |
 | **Database Support** | `MongoDB 4.4 ~ 8.0` (Standalone, Replica Set, Atlas `mongodb+srv`) & `AWS DocumentDB 3.6 / 4.0 / 5.0` |
@@ -49,7 +49,7 @@
 
 ### Installation
 
-1. Download **`maekom-mongo-lens-0.3.3.zip`** from [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases).
+1. Download **`maekom-mongo-lens-0.3.4.zip`** from [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases).
 2. In IntelliJ IDEA (`2024.2+`), go to **`Settings / Preferences` → `Plugins` → ⚙️ (Gear Icon) → `Install Plugin from Disk...`**.
 3. Select the downloaded `.zip` archive and restart the IDE.
 4. Open the **`Maekom Mongo Lens`** tool window at the bottom of the IDE.
@@ -69,6 +69,12 @@
    - Use **`↑`/`↓`** and **`Enter`/`Tab`** autocomplete in `Filter`/`Sort`/`Project`, `Ctrl`/`Shift` multi-select right-click for dynamic Quick Filters, or right-click a key → **`Join with Another Collection...`** for single/composite-key joins.
 
 ---
+
+### Changelog (`v0.3.4`)
+
+- **`#tomorrow` Macro & Per-Field Schema Typing (`DateMacroResolver`)**: Added `#tomorrow` (`#tomorrow+1d`, `#tomorrow-9h`), preserved non-macro `#` strings inside sentences, and resolved multiple date fields with mixed `Date` / `String` schemas independently in one JSON filter.
+- **One-Click Range Presets & Context-Aware Insertion (`DateMacroAutoCompletePopup`)**: Separated `📅 원클릭 기간 범위` (`오늘 하루치`, `어제 하루치`, `최근 1시간 범위`, `최근 7일 범위`, `이번 달 전체`) from `🕒 단일 시점 매크로` (`[ >= | <= | > | < ]` chips), with Korean/English `#` filtering, Case A/B/C brace/comma-safe insertion, and automatic 2-row splitting in `JoinViewDialog`.
+- **Snapshot Consistency (`snapshotInstant`)**: Preserves the exact query execution `snapshotInstant` across `Next`/`Prev` pagination, `Explain`, and `Copy Pipeline` — verified by 25 automated JUnit 5 tests.
 
 ### Changelog (`v0.3.3`)
 
@@ -104,7 +110,7 @@
 ./gradlew buildPlugin --no-daemon
 ```
 
-Generated archive: `build/distributions/maekom-mongo-lens-0.3.3.zip`
+Generated archive: `build/distributions/maekom-mongo-lens-0.3.4.zip`
 
 ---
 
@@ -122,7 +128,7 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.3.zip`
 
 | 항목 | 사양 |
 | :--- | :--- |
-| **Version** | `0.3.3` |
+| **Version** | `0.3.4` |
 | **IntelliJ IDEA** | `2024.2+` (Community / Ultimate — `build.gradle.kts` `sinceBuild = "242"` 기준) |
 | **Java Runtime (JBR)** | 최소 `JDK 17` / 권장 `JDK 21` |
 | **Database Support** | `MongoDB 4.4 ~ 8.0` (Standalone, Replica Set, Atlas `mongodb+srv`) & `AWS DocumentDB 3.6 / 4.0 / 5.0` |
@@ -151,7 +157,7 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.3.zip`
 
 ### 설치 방법
 
-1. [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases)에서 **`maekom-mongo-lens-0.3.3.zip`** 파일을 다운로드합니다.
+1. [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases)에서 **`maekom-mongo-lens-0.3.4.zip`** 파일을 다운로드합니다.
 2. IntelliJ IDEA (`2024.2+`)에서 **`Settings / Preferences` → `Plugins` → ⚙️(기어 아이콘) → `Install Plugin from Disk...`** 를 선택합니다.
 3. 다운로드한 `.zip` 파일을 선택하고 IDE를 재시작합니다.
 4. 하단 ToolWindow에서 **`Maekom Mongo Lens`** 탭을 엽니다.
@@ -171,6 +177,12 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.3.zip`
    - `Filter`/`Sort`/`Project`에서 **`↑`/`↓`**·**`Enter`/`Tab`** 자동완성, `Ctrl`/`Shift` 다중 선택 우클릭 빠른 필터, 기준 필드 우클릭 → **`다른 컬렉션과 조인해서 보기...`** 로 단일/복합키 조인을 실행합니다.
 
 ---
+
+### 릴리즈 노트 (`v0.3.4` Changelog)
+
+- **`#tomorrow` 매크로 & 다중 필드 스키마 타입 개별 치환 (`DateMacroResolver`)**: `#tomorrow`(`#tomorrow+1d`, `#tomorrow-9h`)를 추가하고 일반 문장 내 `#` 문자열은 보존하며, 한 JSON 내 혼합된 `Date` / `String` 필드를 각각 스키마 타입에 맞춰 치환합니다.
+- **원클릭 기간 범위 프리셋 & 문맥별 안전 삽입 (`DateMacroAutoCompletePopup`)**: 상단 `📅 원클릭 기간 범위`(`오늘 하루치`, `어제 하루치`, `최근 1시간 범위`, `최근 7일 범위`, `이번 달 전체`)와 하단 `🕒 단일 시점 매크로`(`[ >= | <= | > | < ]` 칩)를 분리하고, 한/영 `#` 검색, Case A/B/C 괄호·쉼표 보정 삽입 및 `JoinViewDialog` 자동 2행 분할(`>=` / `<`)을 구현했습니다.
+- **페이지네이션·Explain·파이프라인 복사 스냅샷 일관성**: `조회` 실행 시점의 `snapshotInstant`를 탭 상태에 저장해 `다음`/`이전`, `Explain`, `파이프라인 복사`까지 1ms 오차 없이 동일한 기준 시각을 유지합니다(총 25개 JUnit 5 테스트 통과).
 
 ### 릴리즈 노트 (`v0.3.3` Changelog)
 
@@ -206,7 +218,7 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.3.zip`
 ./gradlew buildPlugin --no-daemon
 ```
 
-빌드 산출물: `build/distributions/maekom-mongo-lens-0.3.3.zip`
+빌드 산출물: `build/distributions/maekom-mongo-lens-0.3.4.zip`
 
 ---
 

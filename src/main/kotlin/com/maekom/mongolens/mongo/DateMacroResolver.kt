@@ -51,9 +51,72 @@ object DateMacroResolver {
         val fullText: String
     )
 
+    data class RangePreset(
+        val id: String,
+        val labelKo: String,
+        val labelEn: String,
+        val keywords: List<String>,
+        val startMacro: String,
+        val endMacro: String
+    ) {
+        fun matchesFilter(query: String): Boolean {
+            val q = query.trim().removePrefix("#").lowercase()
+            if (q.isEmpty()) return true
+            return labelKo.lowercase().contains(q) ||
+                labelEn.lowercase().contains(q) ||
+                startMacro.lowercase().contains(q) ||
+                endMacro.lowercase().contains(q) ||
+                keywords.any { it.lowercase().contains(q) }
+        }
+    }
+
+    val RANGE_PRESETS: List<RangePreset> = listOf(
+        RangePreset(
+            id = "today_range",
+            labelKo = "오늘 하루치",
+            labelEn = "Today (Full Day)",
+            keywords = listOf("오늘", "today", "하루"),
+            startMacro = "#today",
+            endMacro = "#tomorrow"
+        ),
+        RangePreset(
+            id = "yesterday_range",
+            labelKo = "어제 하루치",
+            labelEn = "Yesterday (Full Day)",
+            keywords = listOf("어제", "yesterday", "하루"),
+            startMacro = "#yesterday",
+            endMacro = "#today"
+        ),
+        RangePreset(
+            id = "last1h_range",
+            labelKo = "최근 1시간 범위",
+            labelEn = "Last 1 Hour Range",
+            keywords = listOf("1시간", "1h", "1hour", "최근"),
+            startMacro = "#last1hour",
+            endMacro = "#now"
+        ),
+        RangePreset(
+            id = "last7d_range",
+            labelKo = "최근 7일 범위",
+            labelEn = "Last 7 Days Range",
+            keywords = listOf("7일", "7d", "7days", "최근"),
+            startMacro = "#last7days",
+            endMacro = "#now"
+        ),
+        RangePreset(
+            id = "thismonth_range",
+            labelKo = "이번 달 전체",
+            labelEn = "This Month (Full)",
+            keywords = listOf("이번달", "month", "thismonth", "달"),
+            startMacro = "#thismonth",
+            endMacro = "#now"
+        )
+    )
+
     val PRESET_MACROS: List<MacroPreset> = listOf(
         MacroPreset("#now", "현재 시각", "Current time"),
         MacroPreset("#today", "오늘 00:00", "Today 00:00"),
+        MacroPreset("#tomorrow", "내일 00:00", "Tomorrow 00:00"),
         MacroPreset("#yesterday", "어제 00:00", "Yesterday 00:00"),
         MacroPreset("#last15m", "최근 15분", "Last 15 min"),
         MacroPreset("#last1hour", "최근 1시간", "Last 1 hour"),
@@ -66,7 +129,7 @@ object DateMacroResolver {
 
     private const val UNIT_PATTERN = """(?:minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w)"""
     private val FULL_MACRO_REGEX = Regex(
-        """^#(now|today|yesterday|thisweek|thismonth|last(\d+)($UNIT_PATTERN))((?:[+-]\d+$UNIT_PATTERN)*)$""",
+        """^#(now|today|tomorrow|yesterday|thisweek|thismonth|last(\d+)($UNIT_PATTERN))((?:[+-]\d+$UNIT_PATTERN)*)$""",
         RegexOption.IGNORE_CASE
     )
     private val ARITH_MOD_REGEX = Regex(
@@ -74,7 +137,7 @@ object DateMacroResolver {
         RegexOption.IGNORE_CASE
     )
     private val EMBEDDED_MACRO_REGEX = Regex(
-        """#(?:now|today|yesterday|thisweek|thismonth|last\d+$UNIT_PATTERN)(?:[+-]\d+$UNIT_PATTERN)*(?![A-Za-z0-9_])""",
+        """#(?:now|today|tomorrow|yesterday|thisweek|thismonth|last\d+$UNIT_PATTERN)(?:[+-]\d+$UNIT_PATTERN)*(?![A-Za-z0-9_])""",
         RegexOption.IGNORE_CASE
     )
 
@@ -124,6 +187,7 @@ object DateMacroResolver {
         var resolved: Instant = when {
             basePart == "now" -> nowInstant
             basePart == "today" -> zonedNow.toLocalDate().atStartOfDay(timezone.zoneId).toInstant()
+            basePart == "tomorrow" -> zonedNow.toLocalDate().plusDays(1).atStartOfDay(timezone.zoneId).toInstant()
             basePart == "yesterday" -> zonedNow.toLocalDate().minusDays(1).atStartOfDay(timezone.zoneId).toInstant()
             basePart == "thisweek" -> zonedNow.toLocalDate()
                 .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -376,8 +440,13 @@ object DateMacroResolver {
         val detailText = if (resolvedPairs.size == 1) {
             formatSinglePreviewDetail(resolvedPairs[0].second, timezone)
         } else {
-            resolvedPairs.take(2).joinToString("  ·  ") { (tok, inst) ->
-                "$tok → ${formatSinglePreviewDetail(inst, timezone)}"
+            val first = resolvedPairs[0].second
+            val last = resolvedPairs.last().second
+            when (timezone) {
+                MacroTimezone.KST ->
+                    "${formatKstDisplay(first)} ~ ${formatKstDisplay(last)} → DB(UTC): ${formatUtcIso(first)} ~ ${formatUtcIso(last)}"
+                MacroTimezone.UTC ->
+                    "${formatUtcIso(first)} ~ ${formatUtcIso(last)} | 한국(KST): ${formatKstDisplay(first)} ~ ${formatKstDisplay(last)}"
             }
         }
 
@@ -407,6 +476,111 @@ object DateMacroResolver {
         MacroTimezone.KST -> "${formatKstDisplay(instant)} (KST)"
         MacroTimezone.UTC -> "${formatUtcIso(instant)}  |  KST ${formatKstDisplay(instant)}"
     }
+
+    data class ContextInsertionResult(
+        val updatedText: String,
+        val nextCaretOffset: Int
+    )
+
+    /**
+     * Context-aware JSON insertion for both Range Presets (`{ "$gte": #yesterday, "$lt": #today }`)
+     * and Single-Point Macros (`#today` or `{ "$gte": #today }`), replacing `#...` before the caret
+     * plus any trailing alphanumeric residue after the caret:
+     * - Case A (after `:`): `{ "$gte": #yesterday, "$lt": #today }`
+     * - Case B (inside `{ ... }` operator object): `"$gte": #yesterday, "$lt": #today` (auto-adds `, ` if needed; never duplicates `}`)
+     * - Case C (empty or only `{`): `{ "<defaultDateField>": { "$gte": #yesterday, "$lt": #today } }`
+     */
+    fun buildContextAwareRangeInsertion(
+        text: String,
+        caretOffset: Int,
+        startMacro: String,
+        endMacro: String,
+        defaultDateField: String = "created_at"
+    ): ContextInsertionResult {
+        val pairs = """"${'$'}gte": $startMacro, "${'$'}lt": $endMacro"""
+        return insertPairsContextAware(text, caretOffset, pairs, defaultDateField)
+    }
+
+    fun buildContextAwareSingleInsertion(
+        text: String,
+        caretOffset: Int,
+        operator: String?,
+        macroToken: String,
+        defaultDateField: String = "created_at"
+    ): ContextInsertionResult {
+        if (operator.isNullOrBlank()) {
+            val safeCaret = caretOffset.coerceIn(0, text.length)
+            val (start, end) = findMacroReplaceRange(text, safeCaret)
+            val updated = text.substring(0, start) + macroToken + text.substring(end)
+            return ContextInsertionResult(updated, start + macroToken.length)
+        }
+        val pair = """"$operator": $macroToken"""
+        return insertPairsContextAware(text, caretOffset, pair, defaultDateField)
+    }
+
+    private fun insertPairsContextAware(
+        text: String,
+        caretOffset: Int,
+        operatorPairs: String,
+        defaultDateField: String
+    ): ContextInsertionResult {
+        val safeCaret = caretOffset.coerceIn(0, text.length)
+        val (replaceStart, replaceEnd) = findMacroReplaceRange(text, safeCaret)
+        val before = text.substring(0, replaceStart)
+        val after = text.substring(replaceEnd)
+        val beforeTrimmed = before.trimEnd()
+        val afterTrimmed = after.trimStart()
+
+        // Case C: empty or just `{`
+        if (beforeTrimmed.isEmpty() || (beforeTrimmed == "{" && (afterTrimmed.isEmpty() || afterTrimmed == "}"))) {
+            val snippet = """{ "$defaultDateField": { $operatorPairs } }"""
+            return ContextInsertionResult(snippet, snippet.length - 4)
+        }
+
+        // Case A: directly after `:` (e.g. `{ "created_at": #`)
+        if (beforeTrimmed.endsWith(":")) {
+            val insert = "{ $operatorPairs }"
+            val updated = before + insert + after
+            return ContextInsertionResult(updated, before.length + insert.length)
+        }
+
+        // Case B: already inside `{ ... }` (e.g. `{ "created_at": { #` or `{ "created_at": { "$ne": null, #`)
+        val needsLeadingComma = beforeTrimmed.isNotEmpty() &&
+            !beforeTrimmed.endsWith("{") &&
+            !beforeTrimmed.endsWith(",")
+        val prefix = if (needsLeadingComma) ", " else ""
+        val hasClosingBrace = afterTrimmed.startsWith("}")
+        val suffix = if (hasClosingBrace) "" else " }"
+        val insert = prefix + operatorPairs + suffix
+        val updated = before + insert + after
+        return ContextInsertionResult(updated, before.length + insert.length)
+    }
+
+    private fun findMacroReplaceRange(text: String, caretOffset: Int): Pair<Int, Int> {
+        var start = caretOffset
+        while (start > 0) {
+            val ch = text[start - 1]
+            if (ch == '#') {
+                start--
+                break
+            }
+            if (!(ch.isLetterOrDigit() || ch == '+' || ch == '-' || isHangulChar(ch))) {
+                start = caretOffset
+                break
+            }
+            start--
+        }
+        if (start == caretOffset && caretOffset > 0 && text[caretOffset - 1] == '#') {
+            start = caretOffset - 1
+        }
+        var end = caretOffset
+        while (end < text.length && (text[end].isLetterOrDigit() || text[end] == '+' || text[end] == '-')) {
+            end++
+        }
+        return start to end
+    }
+
+    private fun isHangulChar(ch: Char): Boolean = ch in '\uAC00'..'\uD7A3' || ch in '\u3131'..'\u318E'
 
     private fun stripOuterQuotes(s: String): String {
         if (s.length >= 2 && ((s.startsWith("\"") && s.endsWith("\"")) || (s.startsWith("'") && s.endsWith("'")))) {

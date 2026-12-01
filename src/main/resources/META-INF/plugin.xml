@@ -15,6 +15,12 @@
     ]]></description>
 
     <change-notes><![CDATA[
+        <h3>v0.3.4</h3>
+        <ul>
+            <li><b><code>#tomorrow</code> Macro, Literal-Safe JSON Parsing &amp; Multi-Field Schema Typing:</b> Added <code>#tomorrow</code> (<code>#tomorrow+1d</code>, <code>#tomorrow-9h</code>) to <code>DateMacroResolver</code>, preserved literal sentences containing <code>#</code> (e.g. <code>"memo": "이슈 #today 확인"</code>), and resolved multiple date fields with different BSON types (<code>Date</code> vs <code>String</code>) independently in a single JSON filter.</li>
+            <li><b>One-Click Period Range Presets &amp; Context-Aware Insertion (<code>DateMacroAutoCompletePopup</code>):</b> Split the non-focusable inline popup into <code>📅 원클릭 기간 범위</code> (<code>오늘 하루치</code>, <code>어제 하루치</code>, <code>최근 1시간 범위</code>, <code>최근 7일 범위</code>, <code>이번 달 전체</code>) and <code>🕒 단일 시점 매크로</code> (with <code>[ >= | <= | > | < ]</code> operator chips), supporting Korean/English <code>#</code> search, Case A/B/C brace/comma-safe JSON insertion, and automatic 2-row splitting (<code>>=</code> / <code><</code>) in <code>JoinViewDialog</code>.</li>
+            <li><b>Snapshot Consistency Across Pagination, Explain &amp; Pipeline Copy:</b> Captures <code>snapshotInstant</code> per tab on each fresh Find execution and reuses it across <code>Next</code>/<code>Prev</code> pagination, <code>Explain</code>, and <code>Copy Pipeline</code> so timestamps match to the millisecond.</li>
+        </ul>
         <h3>v0.3.3</h3>
         <ul>
             <li><b>Relative Date Macro Engine &amp; Persistent Timezone (<code>DateMacroResolver</code> / <code>MongoLensSettings</code>):</b> Supports case-insensitive tokens (<code>#now</code>, <code>#today</code>, <code>#yesterday</code>, <code>#thisweek</code>, <code>#thismonth</code>, <code>#last15m</code>, <code>#last1hour</code>, <code>#last24h</code>, <code>#last7days</code>, <code>#last30days</code>) plus arithmetic modifiers (<code>#today-9h</code>, <code>#today+1d</code>, <code>#now-30m</code>), computing day/week/month boundaries at <code>00:00:00.000</code> in the persisted <code>KST</code> (<code>Asia/Seoul</code>) or <code>UTC</code> timezone.</li>

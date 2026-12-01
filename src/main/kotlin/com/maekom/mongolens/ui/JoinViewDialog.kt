@@ -580,7 +580,8 @@ class JoinViewDialog(
 
         val valueField = DateMacroUiHelper.DateMacroExtendableField(
             initialText = initial?.rawValue.orEmpty(),
-            onTextChanged = { refreshConditionMacroPreview() }
+            onTextChanged = { refreshConditionMacroPreview() },
+            onRangePresetSelected = { preset -> splitConditionRowForRange(this, preset) }
         ).apply {
             preferredSize = Dimension(JBUI.scale(150), JBUI.scale(26))
         }
@@ -821,6 +822,7 @@ class JoinViewDialog(
             activeTargetIdx = targetDrafts.lastIndex
             rebuildTargetTabsBar()
             loadActiveDraftIntoEditor(triggerSchemaFetch = true)
+        refreshConditionMacroPreview()
             rebuildAllColumnCheckboxPanels()
             updateMultiUnwindWarning()
             updateCompositeInfoBanner()
@@ -1235,6 +1237,35 @@ class JoinViewDialog(
         conditionsListPanel.add(row)
         conditionsListPanel.revalidate()
         conditionsListPanel.repaint()
+    }
+
+    private fun splitConditionRowForRange(row: ConditionRow, preset: com.maekom.mongolens.mongo.DateMacroResolver.RangePreset) {
+        val rowIndex = conditionRows.indexOf(row)
+        if (rowIndex < 0) return
+
+        val target = row.currentTarget()
+        val field = row.currentField()
+
+        // 1. Update current row to `>= startMacro`
+        row.operatorCombo.selectedItem = JoinConditionOperator.GTE
+        row.valueField.text = preset.startMacro
+
+        // 2. Insert `< endMacro` row directly below (`rowIndex + 1`) with identical target & field
+        val endCond = JoinCondition(
+            target = target,
+            field = field,
+            operator = JoinConditionOperator.LT,
+            rawValue = preset.endMacro
+        )
+        val endRow = ConditionRow(endCond)
+        val insertIdx = (rowIndex + 1).coerceIn(0, conditionRows.size)
+        conditionRows.add(insertIdx, endRow)
+        conditionsListPanel.add(endRow, insertIdx)
+        conditionsListPanel.revalidate()
+        conditionsListPanel.repaint()
+        refreshConditionsViewportHeight()
+        refreshConditionMacroPreview()
+        adjustDialogSizeDynamically(initialOpen = false)
     }
 
     private fun removeConditionRow(row: ConditionRow) {

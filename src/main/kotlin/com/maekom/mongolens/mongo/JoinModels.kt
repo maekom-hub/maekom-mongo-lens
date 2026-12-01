@@ -682,7 +682,8 @@ data class JoinSpec(
         sortRaw: String?,
         pageIndex: Int,
         pageSize: Int?,
-        useDocumentDbHybrid: Boolean = false
+        useDocumentDbHybrid: Boolean = false,
+        clock: java.time.Clock = java.time.Clock.systemUTC()
     ): String {
         val effectiveSpec = if (pageSize != null && pageSize != limitOption) {
             copy(limitOption = pageSize)
@@ -692,7 +693,8 @@ data class JoinSpec(
         return CompassPipelineSerializer.formatCompassPipelineJson(
             joinSpec = effectiveSpec,
             filterRaw = filterRaw,
-            sortRaw = sortRaw
+            sortRaw = sortRaw,
+            clock = clock
         )
     }
 

@@ -311,4 +311,123 @@ class DateMacroResolverTest {
         settings.loadState(MongoLensSettings.State(queryTimeoutSeconds = 40, macroTimezoneMode = "INVALID"))
         assertEquals("KST", settings.macroTimezoneMode)
     }
+
+    @Test
+    fun `6 - resolves #tomorrow and #tomorrow-9h, preserves literal #today in sentences, and handles mixed Date and String fields`() {
+        // #tomorrow at KST (2026-12-02 00:00:00 KST == 2026-12-01T15:00:00Z) & UTC (2026-12-02T00:00:00Z)
+        assertEquals(
+            Instant.parse("2026-12-01T15:00:00Z"),
+            DateMacroResolver.resolveInstant("#tomorrow", DateMacroResolver.MacroTimezone.KST, fixedClock)
+        )
+        assertEquals(
+            Instant.parse("2026-12-02T00:00:00Z"),
+            DateMacroResolver.resolveInstant("#tomorrow", DateMacroResolver.MacroTimezone.UTC, fixedClock)
+        )
+        assertEquals(
+            Instant.parse("2026-12-01T06:00:00Z"),
+            DateMacroResolver.resolveInstant("#tomorrow-9h", DateMacroResolver.MacroTimezone.KST, fixedClock)
+        )
+
+        // Mixed Date (`created_at`) + String (`req_dt`) + literal sentence (`memo`) in ONE JSON document
+        val mixedJson = """
+            {
+              "memo": "이슈 #today 확인",
+              "created_at": { "${'$'}gte": #yesterday, "${'$'}lt": #today },
+              "req_dt": { "${'$'}gte": #today, "${'$'}lt": #tomorrow }
+            }
+        """.trimIndent()
+
+        val replaced = DateMacroResolver.replaceDateMacrosInJson(
+            json = mixedJson,
+            timezone = DateMacroResolver.MacroTimezone.KST,
+            clock = fixedClock,
+            fieldTypes = mapOf("created_at" to "Date", "req_dt" to "String")
+        )
+        val parsed = Document.parse(replaced)
+        assertEquals("이슈 #today 확인", parsed.getString("memo"))
+
+        val createdAt = parsed.get("created_at", Document::class.java)
+        assertEquals(Date.from(Instant.parse("2026-11-29T15:00:00Z")), createdAt["\$gte"])
+        assertEquals(Date.from(Instant.parse("2026-11-30T15:00:00Z")), createdAt["\$lt"])
+
+        val reqDt = parsed.get("req_dt", Document::class.java)
+        assertEquals("2026-12-01T00:00:00.000+09:00", reqDt.getString("\$gte"))
+        assertEquals("2026-12-02T00:00:00.000+09:00", reqDt.getString("\$lt"))
+    }
+
+    @Test
+    fun `7 - yesterday range preset parses cleanly and serializes consistently in CompassPipelineSerializer`() {
+        val rawFilter = """{ "created_at": { "${'$'}gte": #yesterday, "${'$'}lt": #today } }"""
+        val spec = JoinSpec(
+            leftCollection = "orders",
+            allLeftFields = listOf("_id", "created_at"),
+            selectedLeftFields = listOf("_id", "created_at"),
+            targets = listOf(
+                JoinTargetSpec(
+                    targetCollection = "users",
+                    localField = "_id",
+                    foreignField = "order_id",
+                    matchStrategy = JoinMatchStrategy.UNWIND_ALL,
+                    allColumns = listOf("_id", "name"),
+                    selectedColumns = listOf("name"),
+                    excludeUnmatched = false
+                )
+            ),
+            limitOption = 50,
+            leftFieldTypes = mapOf("created_at" to "Date")
+        )
+
+        val json1 = CompassPipelineSerializer.formatCompassPipelineJson(
+            joinSpec = spec,
+            filterRaw = rawFilter,
+            timezone = DateMacroResolver.MacroTimezone.KST,
+            clock = fixedClock
+        )
+        // Re-running with same snapshot clock (e.g. pagination / pipeline copy) yields 100% identical output
+        val json2 = CompassPipelineSerializer.formatCompassPipelineJson(
+            joinSpec = spec,
+            filterRaw = rawFilter,
+            timezone = DateMacroResolver.MacroTimezone.KST,
+            clock = fixedClock
+        )
+        assertEquals(json1, json2)
+
+        val stages = Document.parse("{\"p\": $json1}").getList("p", Document::class.java)
+        val topMatch = stages[0].get("\$match", Document::class.java).get("created_at", Document::class.java)
+        assertEquals(Date.from(Instant.parse("2026-11-29T15:00:00Z")), topMatch["\$gte"])
+        assertEquals(Date.from(Instant.parse("2026-11-30T15:00:00Z")), topMatch["\$lt"])
+    }
+
+    @Test
+    fun `8 - context-aware Case A, B, C range insertion and multi-macro 22px preview formatting`() {
+        // Case A: after colon
+        val caseA = """{ "user_id": "1234", "created_at": #어제"""
+        val resA = DateMacroResolver.buildContextAwareRangeInsertion(caseA, caseA.length, "#yesterday", "#today")
+        assertEquals("""{ "user_id": "1234", "created_at": { "${'$'}gte": #yesterday, "${'$'}lt": #today }""", resA.updatedText)
+
+        // Case B: inside operator object with existing '}' (must add comma and NOT duplicate '}')
+        val caseB = """{ "created_at": { "${'$'}ne": null, #yes }"""
+        val caretB = caseB.indexOf("#yes") + 4
+        val resB = DateMacroResolver.buildContextAwareRangeInsertion(caseB, caretB, "#yesterday", "#today")
+        assertEquals("""{ "created_at": { "${'$'}ne": null, "${'$'}gte": #yesterday, "${'$'}lt": #today }""", resB.updatedText)
+
+        // Case C: empty filter
+        val resC = DateMacroResolver.buildContextAwareRangeInsertion("", 0, "#yesterday", "#today", defaultDateField = "created_at")
+        assertEquals("""{ "created_at": { "${'$'}gte": #yesterday, "${'$'}lt": #today } }""", resC.updatedText)
+
+        // Multi-macro 22px preview formatting (KST & UTC)
+        val kstMulti = DateMacroResolver.buildPreviewInfo(resC.updatedText, DateMacroResolver.MacroTimezone.KST, fixedClock)
+        assertNotNull(kstMulti)
+        assertEquals(
+            "🕒 [KST 기준 ⇄] 2026-11-30 00:00:00 ~ 2026-12-01 00:00:00 → DB(UTC): 2026-11-29T15:00:00.000Z ~ 2026-11-30T15:00:00.000Z",
+            kstMulti!!.fullText
+        )
+
+        val utcMulti = DateMacroResolver.buildPreviewInfo(resC.updatedText, DateMacroResolver.MacroTimezone.UTC, fixedClock)
+        assertNotNull(utcMulti)
+        assertEquals(
+            "🕒 [UTC 기준 ⇄] 2026-11-30T00:00:00.000Z ~ 2026-12-01T00:00:00.000Z | 한국(KST): 2026-11-30 09:00:00 ~ 2026-12-01 09:00:00",
+            utcMulti!!.fullText
+        )
+    }
 }

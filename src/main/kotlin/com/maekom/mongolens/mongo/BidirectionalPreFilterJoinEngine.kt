@@ -128,7 +128,8 @@ object BidirectionalPreFilterJoinEngine {
      */
     fun buildSchemaAwareConditionClause(
         cond: JoinCondition,
-        fieldTypes: Map<String, String>
+        fieldTypes: Map<String, String>,
+        clock: java.time.Clock = java.time.Clock.systemUTC()
     ): BsonDocument? {
         val cleanField = CompassPipelineSerializer.stripUiCollectionPrefix(cond.field)
         if (cleanField.isEmpty()) return null
@@ -136,7 +137,7 @@ object BidirectionalPreFilterJoinEngine {
 
         val schemaType = fieldTypes[cleanField] ?: fieldTypes[cleanField.substringAfterLast('.')]
         fun typed(raw: String): BsonValue =
-            toBsonValue(CompassPipelineSerializer.convertValueForSchemaType(cleanField, raw, schemaType))
+            toBsonValue(CompassPipelineSerializer.convertValueForSchemaType(cleanField, raw, schemaType, clock = clock))
 
         return when (cond.operator) {
             JoinConditionOperator.EQ -> BsonDocument(cleanField, typed(cond.rawValue))
@@ -208,7 +209,8 @@ object BidirectionalPreFilterJoinEngine {
         topFilter: BsonDocument = BsonDocument(),
         sort: BsonDocument = BsonDocument(),
         resultLimit: Int? = joinSpec.limitOption,
-        targetPreFilterCap: Int = TARGET_PREFILTER_LIMIT
+        targetPreFilterCap: Int = TARGET_PREFILTER_LIMIT,
+        clock: java.time.Clock = java.time.Clock.systemUTC()
     ): PreFilterExecutionResult {
         if (!CompassPipelineSerializer.hasValidJoinKeys(joinSpec)) {
             return PreFilterExecutionResult.FallbackToLookup("JoinSpec has no valid join key pairs")
@@ -233,7 +235,7 @@ object BidirectionalPreFilterJoinEngine {
 
         joinSpec.targets.forEachIndexed { idx, target ->
             val (primaryPair, _) = cleanedTargetsPairs[idx]
-            val targetCondClauses = target.conditions.mapNotNull { buildSchemaAwareConditionClause(it, target.fieldTypes) }
+            val targetCondClauses = target.conditions.mapNotNull { buildSchemaAwareConditionClause(it, target.fieldTypes, clock) }
 
             if (target.excludeUnmatched &&
                 targetCondClauses.isNotEmpty() &&
@@ -278,7 +280,7 @@ object BidirectionalPreFilterJoinEngine {
         val baseClauses = mutableListOf<BsonDocument>()
         if (!topFilter.isEmpty()) baseClauses.add(topFilter)
         joinSpec.baseConditions.mapNotNullTo(baseClauses) {
-            buildSchemaAwareConditionClause(it, joinSpec.leftFieldTypes)
+            buildSchemaAwareConditionClause(it, joinSpec.leftFieldTypes, clock)
         }
         baseClauses.addAll(basePinpointClauses)
 
@@ -336,7 +338,7 @@ object BidirectionalPreFilterJoinEngine {
                     emptyList()
                 } else {
                     val targetCondClauses = target.conditions.mapNotNull {
-                        buildSchemaAwareConditionClause(it, target.fieldTypes)
+                        buildSchemaAwareConditionClause(it, target.fieldTypes, clock)
                     }
                     val inClause = BsonDocument(primaryPair.foreignField, BsonDocument("\$in", BsonArray(baseKeys)))
                     val batchFilter = combineFilterClauses(listOf(inClause) + targetCondClauses)

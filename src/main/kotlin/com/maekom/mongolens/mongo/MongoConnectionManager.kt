@@ -507,11 +507,12 @@ class MongoConnectionManager(project: Project) : Disposable {
         pageIndex: Int,
         pageSize: Int?,
         forceRefresh: Boolean = false,
-        executionControl: QueryExecutionControl? = null
+        executionControl: QueryExecutionControl? = null,
+        clock: java.time.Clock = java.time.Clock.systemUTC()
     ): QueryExecutionResult {
         val safePage = pageIndex.coerceAtLeast(0)
         val safePageSize = pageSize?.coerceIn(1, JoinSpec.MAX_UNLIMITED_DOCS)
-        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, joinSpec.leftFieldTypes)
+        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, joinSpec.leftFieldTypes, clock)
         val sort = MongoShellNormalizer.parseBsonDocument(sortRaw?.trim().orEmpty().ifEmpty { "{}" })
         val timeoutMs = MongoLensSettings.getInstance().queryTimeoutMillis()
 
@@ -825,10 +826,11 @@ class MongoConnectionManager(project: Project) : Disposable {
         sortRaw: String?,
         pageIndex: Int,
         pageSize: Int?,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        clock: java.time.Clock = java.time.Clock.systemUTC()
     ): TrailingQueryMetadata {
         val filter = runCatching {
-            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, joinSpec.leftFieldTypes)
+            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, joinSpec.leftFieldTypes, clock)
         }.getOrDefault(BsonDocument())
         val sort = runCatching {
             MongoShellNormalizer.parseBsonDocument(sortRaw?.trim().orEmpty().ifEmpty { "{}" })
@@ -924,9 +926,10 @@ class MongoConnectionManager(project: Project) : Disposable {
         skip: Int,
         limit: Int,
         executionControl: QueryExecutionControl? = null,
-        fieldTypes: Map<String, String> = emptyMap()
+        fieldTypes: Map<String, String> = emptyMap(),
+        clock: java.time.Clock = java.time.Clock.systemUTC()
     ): QueryExecutionResult {
-        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, fieldTypes)
+        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, fieldTypes, clock)
         val projection = MongoShellNormalizer.parseBsonDocument(projectionRaw?.trim().orEmpty().ifEmpty { "{}" })
         val sort = MongoShellNormalizer.parseBsonDocument(sortRaw?.trim().orEmpty().ifEmpty { "{}" })
 
@@ -998,10 +1001,11 @@ class MongoConnectionManager(project: Project) : Disposable {
         skip: Int,
         limit: Int,
         forceRefresh: Boolean = false,
-        fieldTypes: Map<String, String> = emptyMap()
+        fieldTypes: Map<String, String> = emptyMap(),
+        clock: java.time.Clock = java.time.Clock.systemUTC()
     ): TrailingQueryMetadata {
         val filter = runCatching {
-            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, fieldTypes)
+            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, fieldTypes, clock)
         }.getOrDefault(BsonDocument())
         val projection = runCatching {
             MongoShellNormalizer.parseBsonDocument(projectionRaw?.trim().orEmpty().ifEmpty { "{}" })

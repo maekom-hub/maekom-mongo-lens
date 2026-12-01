@@ -87,6 +87,9 @@ class FindQueryPanel(
     private var joinCurrentPage: Int = 0
     private var suppressLimitComboEvents = false
 
+    @Volatile
+    private var lastQuerySnapshotInstant: java.time.Instant = java.time.Instant.now()
+
     // Per-tab isolated runId token, cursor, futures, and watchdog timer (NEVER uses admin killOp)
     private val runTracker = QueryRunTracker()
     private val activeCursor = AtomicReference<MongoCursor<*>?>(null)
@@ -260,25 +263,25 @@ class FindQueryPanel(
             if (isJoinTab) {
                 if (currentJoinPageSize() != null && joinCurrentPage > 0) {
                     joinCurrentPage = (joinCurrentPage - 1).coerceAtLeast(0)
-                    executeFind(resetJoinPage = false)
+                    executeFind(resetJoinPage = false, preserveSnapshot = true)
                 }
             } else {
                 val lim = currentLimit()
                 val prevSkip = (currentSkip() - lim).coerceAtLeast(0)
                 skipSpinner.value = prevSkip
-                executeFind()
+                executeFind(preserveSnapshot = true)
             }
         },
         onNextPage = {
             if (isJoinTab) {
                 if (currentJoinPageSize() != null) {
                     joinCurrentPage += 1
-                    executeFind(resetJoinPage = false)
+                    executeFind(resetJoinPage = false, preserveSnapshot = true)
                 }
             } else {
                 val lim = currentLimit()
                 skipSpinner.value = currentSkip() + lim
-                executeFind()
+                executeFind(preserveSnapshot = true)
             }
         },
         onReadOnlyChanged = onReadOnlyChanged,
@@ -867,7 +870,8 @@ class FindQueryPanel(
             sortRaw = sortEditor.safeText(),
             pageIndex = joinCurrentPage,
             pageSize = currentJoinPageSize(),
-            useDocumentDbHybrid = connectionManager.isDocumentDbHybridRequired(profile)
+            useDocumentDbHybrid = connectionManager.isDocumentDbHybridRequired(profile),
+            clock = java.time.Clock.fixed(lastQuerySnapshotInstant, java.time.ZoneOffset.UTC)
         )
         UiHelpers.copyToClipboard(jsonArray)
         UiHelpers.notify(project, I18n.t("join.tab.pipelineCopied"))
@@ -953,10 +957,15 @@ class FindQueryPanel(
     fun executeFind(
         resetJoinPage: Boolean = true,
         forceMetaRefresh: Boolean = false,
-        ignoreIfRunning: Boolean = false
+        ignoreIfRunning: Boolean = false,
+        preserveSnapshot: Boolean = false
     ) {
         if (isDisposedFlag.get() || project.isDisposed) return
         if (ignoreIfRunning && runTracker.isQueryRunning) return
+        if (!preserveSnapshot) {
+            lastQuerySnapshotInstant = java.time.Instant.now()
+        }
+        val snapshotClock = java.time.Clock.fixed(lastQuerySnapshotInstant, java.time.ZoneOffset.UTC)
 
         // Cancel any previous run cleanly before advancing runId token
         activeWatchdogFuture.getAndSet(null)?.cancel(false)
@@ -1039,7 +1048,8 @@ class FindQueryPanel(
                         pageIndex = joinPageSnapshot,
                         pageSize = joinPageSizeSnapshot,
                         forceRefresh = forceMetaRefresh || resetJoinPage,
-                        executionControl = executionControl
+                        executionControl = executionControl,
+                        clock = snapshotClock
                     )
                 } else {
                     connectionManager.executeFindPrimary(
@@ -1052,7 +1062,8 @@ class FindQueryPanel(
                         skip = skip,
                         limit = limit,
                         executionControl = executionControl,
-                        fieldTypes = schemaFieldTypesSnapshot
+                        fieldTypes = schemaFieldTypesSnapshot,
+                        clock = snapshotClock
                     )
                 }
 
@@ -1135,7 +1146,8 @@ class FindQueryPanel(
                                 sortRaw = sortRaw,
                                 pageIndex = joinPageSnapshot,
                                 pageSize = joinPageSizeSnapshot,
-                                forceRefresh = forceMetaRefresh
+                                forceRefresh = forceMetaRefresh,
+                                clock = snapshotClock
                             )
                         } else {
                             connectionManager.fetchFindTrailingMetadata(
@@ -1148,7 +1160,8 @@ class FindQueryPanel(
                                 skip = skip,
                                 limit = limit,
                                 forceRefresh = forceMetaRefresh,
-                                fieldTypes = schemaFieldTypesSnapshot
+                                fieldTypes = schemaFieldTypesSnapshot,
+                                clock = snapshotClock
                             )
                         }
                     }.getOrNull() ?: return@submit

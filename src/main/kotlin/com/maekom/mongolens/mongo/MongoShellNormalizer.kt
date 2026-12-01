@@ -38,18 +38,26 @@ object MongoShellNormalizer {
 
     fun formatCompact(doc: BsonDocument): String = doc.toJson(relaxedCompactSettings)
 
-    fun parseBsonDocument(raw: String?, fieldTypes: Map<String, String> = emptyMap()): BsonDocument {
+    fun parseBsonDocument(
+        raw: String?,
+        fieldTypes: Map<String, String> = emptyMap(),
+        clock: java.time.Clock = java.time.Clock.systemUTC()
+    ): BsonDocument {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isEmpty()) return BsonDocument()
-        val normalized = normalizeToExtendedJson(trimmed, fieldTypes)
+        val normalized = normalizeToExtendedJson(trimmed, fieldTypes, clock)
         if (normalized.isEmpty()) return BsonDocument()
         return BsonDocument.parse(normalized)
     }
 
-    fun parsePipeline(raw: String?, fieldTypes: Map<String, String> = emptyMap()): List<BsonDocument> {
+    fun parsePipeline(
+        raw: String?,
+        fieldTypes: Map<String, String> = emptyMap(),
+        clock: java.time.Clock = java.time.Clock.systemUTC()
+    ): List<BsonDocument> {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isEmpty()) return emptyList()
-        val normalized = normalizeToExtendedJson(trimmed, fieldTypes)
+        val normalized = normalizeToExtendedJson(trimmed, fieldTypes, clock)
         if (normalized.isEmpty()) return emptyList()
         val array = BsonArray.parse(normalized)
         return array.mapIndexed { idx, value ->
@@ -60,9 +68,13 @@ object MongoShellNormalizer {
         }
     }
 
-    fun normalizeToExtendedJson(input: String, fieldTypes: Map<String, String> = emptyMap()): String {
+    fun normalizeToExtendedJson(
+        input: String,
+        fieldTypes: Map<String, String> = emptyMap(),
+        clock: java.time.Clock = java.time.Clock.systemUTC()
+    ): String {
         val noComments = stripComments(input)
-        val withDateMacros = DateMacroResolver.replaceDateMacrosInJson(noComments, fieldTypes = fieldTypes)
+        val withDateMacros = DateMacroResolver.replaceDateMacrosInJson(noComments, clock = clock, fieldTypes = fieldTypes)
         val withHelpers = replaceShellConstructorsOutsideStrings(withDateMacros)
         val doubleQuoted = convertSingleQuotesToDoubleQuotes(withHelpers)
         val quotedKeys = quoteUnquotedKeys(doubleQuoted)
