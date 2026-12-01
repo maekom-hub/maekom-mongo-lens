@@ -314,6 +314,13 @@ class JoinViewDialog(
         minimumSize = Dimension(JBUI.scale(400), JBUI.scale(48))
     }
     private val conditionRows = mutableListOf<ConditionRow>()
+    private val conditionMacroPreviewBar = DateMacroUiHelper.DateMacroPreviewBar(
+        parentDisposable = disposable,
+        onVisibilityChanged = {
+            rootContainerPanel.revalidate()
+            rootContainerPanel.repaint()
+        }
+    )
 
     // Bottom multi-column checkbox container (horizontal scroll when 4+ panels)
     private val columnsRowPanel = JPanel().apply {
@@ -571,7 +578,10 @@ class JoinViewDialog(
             preferredSize = Dimension(JBUI.scale(148), JBUI.scale(26))
         }
 
-        val valueField = JBTextField(initial?.rawValue.orEmpty()).apply {
+        val valueField = DateMacroUiHelper.DateMacroExtendableField(
+            initialText = initial?.rawValue.orEmpty(),
+            onTextChanged = { refreshConditionMacroPreview() }
+        ).apply {
             preferredSize = Dimension(JBUI.scale(150), JBUI.scale(26))
         }
 
@@ -1196,11 +1206,13 @@ class JoinViewDialog(
             excludeUnmatchedCheckBox.isSelected = draft.excludeUnmatched
 
             // Rebuild condition rows: shared base conditions + this target's right conditions
+            conditionRows.forEach { it.valueField.dismissMacroPopup() }
             conditionRows.clear()
             conditionsListPanel.removeAll()
             baseConditionDrafts.forEach { addConditionRowInternal(it) }
             draft.conditions.forEach { addConditionRowInternal(it) }
             refreshConditionsViewportHeight()
+            refreshConditionMacroPreview()
         } finally {
             suppressEditorEvents = false
         }
@@ -1226,12 +1238,21 @@ class JoinViewDialog(
     }
 
     private fun removeConditionRow(row: ConditionRow) {
+        row.valueField.dismissMacroPopup()
         conditionRows.remove(row)
         conditionsListPanel.remove(row)
         conditionsListPanel.revalidate()
         conditionsListPanel.repaint()
         refreshConditionsViewportHeight()
+        refreshConditionMacroPreview()
         adjustDialogSizeDynamically(initialOpen = false)
+    }
+
+    private fun refreshConditionMacroPreview() {
+        val combinedValues = conditionRows
+            .mapNotNull { row -> row.currentRawValue().takeIf { it.contains('#') } }
+            .joinToString(" ")
+        conditionMacroPreviewBar.updateForText(combinedValues)
     }
 
     private fun refreshConditionsViewportHeight() {
@@ -1671,6 +1692,7 @@ class JoinViewDialog(
             )
             add(whereHeader, BorderLayout.NORTH)
             add(conditionsScrollPane, BorderLayout.CENTER)
+            add(conditionMacroPreviewBar, BorderLayout.SOUTH)
         }
 
         val upperConfigPane = JPanel(BorderLayout(0, 6)).apply {

@@ -511,7 +511,7 @@ class MongoConnectionManager(project: Project) : Disposable {
     ): QueryExecutionResult {
         val safePage = pageIndex.coerceAtLeast(0)
         val safePageSize = pageSize?.coerceIn(1, JoinSpec.MAX_UNLIMITED_DOCS)
-        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" })
+        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, joinSpec.leftFieldTypes)
         val sort = MongoShellNormalizer.parseBsonDocument(sortRaw?.trim().orEmpty().ifEmpty { "{}" })
         val timeoutMs = MongoLensSettings.getInstance().queryTimeoutMillis()
 
@@ -828,7 +828,7 @@ class MongoConnectionManager(project: Project) : Disposable {
         forceRefresh: Boolean = false
     ): TrailingQueryMetadata {
         val filter = runCatching {
-            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" })
+            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, joinSpec.leftFieldTypes)
         }.getOrDefault(BsonDocument())
         val sort = runCatching {
             MongoShellNormalizer.parseBsonDocument(sortRaw?.trim().orEmpty().ifEmpty { "{}" })
@@ -923,9 +923,10 @@ class MongoConnectionManager(project: Project) : Disposable {
         sortRaw: String?,
         skip: Int,
         limit: Int,
-        executionControl: QueryExecutionControl? = null
+        executionControl: QueryExecutionControl? = null,
+        fieldTypes: Map<String, String> = emptyMap()
     ): QueryExecutionResult {
-        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" })
+        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, fieldTypes)
         val projection = MongoShellNormalizer.parseBsonDocument(projectionRaw?.trim().orEmpty().ifEmpty { "{}" })
         val sort = MongoShellNormalizer.parseBsonDocument(sortRaw?.trim().orEmpty().ifEmpty { "{}" })
 
@@ -996,10 +997,11 @@ class MongoConnectionManager(project: Project) : Disposable {
         sortRaw: String?,
         skip: Int,
         limit: Int,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        fieldTypes: Map<String, String> = emptyMap()
     ): TrailingQueryMetadata {
         val filter = runCatching {
-            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" })
+            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, fieldTypes)
         }.getOrDefault(BsonDocument())
         val projection = runCatching {
             MongoShellNormalizer.parseBsonDocument(projectionRaw?.trim().orEmpty().ifEmpty { "{}" })

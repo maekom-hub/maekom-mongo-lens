@@ -1,6 +1,6 @@
 # Maekom Mongo Lens
 
-[![Version](https://img.shields.io/badge/version-v0.3.1-blue.svg)](https://github.com/maekom-hub/maekom-mongo-lens/releases)
+[![Version](https://img.shields.io/badge/version-v0.3.3-blue.svg)](https://github.com/maekom-hub/maekom-mongo-lens/releases)
 [![IntelliJ IDEA](https://img.shields.io/badge/IntelliJ%20IDEA-2024.2%2B-purple.svg)](https://www.jetbrains.com/idea/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](./LICENSE)
 
@@ -20,7 +20,7 @@
 
 | Item | Specification |
 | :--- | :--- |
-| **Version** | `0.3.1` |
+| **Version** | `0.3.3` |
 | **IntelliJ IDEA** | `2024.2+` (Community / Ultimate — matches `sinceBuild = "242"`) |
 | **Java Runtime (JBR)** | Minimum `JDK 17` / Recommended `JDK 21` |
 | **Database Support** | `MongoDB 4.4 ~ 8.0` (Standalone, Replica Set, Atlas `mongodb+srv`) & `AWS DocumentDB 3.6 / 4.0 / 5.0` |
@@ -49,7 +49,7 @@
 
 ### Installation
 
-1. Download **`maekom-mongo-lens-0.3.1.zip`** from [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases).
+1. Download **`maekom-mongo-lens-0.3.3.zip`** from [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases).
 2. In IntelliJ IDEA (`2024.2+`), go to **`Settings / Preferences` → `Plugins` → ⚙️ (Gear Icon) → `Install Plugin from Disk...`**.
 3. Select the downloaded `.zip` archive and restart the IDE.
 4. Open the **`Maekom Mongo Lens`** tool window at the bottom of the IDE.
@@ -69,6 +69,12 @@
    - Use **`↑`/`↓`** and **`Enter`/`Tab`** autocomplete in `Filter`/`Sort`/`Project`, `Ctrl`/`Shift` multi-select right-click for dynamic Quick Filters, or right-click a key → **`Join with Another Collection...`** for single/composite-key joins.
 
 ---
+
+### Changelog (`v0.3.3`)
+
+- **Relative Date Macro Engine & Persistent Timezone (`DateMacroResolver` / `MongoLensSettings`)**: Added case-insensitive date macros (`#now`, `#today`, `#yesterday`, `#thisweek`, `#thismonth`, `#last15m`, `#last1hour`, `#last24h`, `#last7days`, `#last30days`) with arithmetic modifiers (`#today-9h`, `#today+1d`, `#now-30m`), computing day/week/month boundaries at `00:00:00.000` in the persisted `KST` (`Asia/Seoul`) or `UTC` timezone before converting to UTC `Instant`.
+- **Pre-Parse JSON Replacement & Schema-Aware Execution**: Replaces unquoted (`{ "created_at": { "$gte": #today } }`) and quoted macros before `Document.parse()` across Find, Explain, Count, Bidirectional Pre-Filter Join, Hybrid Join, and `CompassPipelineSerializer` — emitting BSON `Date` (`{ "$date": "..." }`) for Date/general filters and `+09:00` / `Z` ISO strings for `String`-typed fields while preserving original macro tokens in UI fields and saved bookmarks.
+- **Minimal Native Inline UI/UX (`DateMacroUiHelper`)**: Adds a theme-aware right-side clock icon (`ExtendableTextField` / inline Filter trigger) with `#today, #last1hour` placeholders, a non-focusable (`isFocusable = false`) inline popup with `[ KST (UTC+9) | UTC (UTC+0) ]` toggle and real-time timestamps (showing KST alongside UTC in UTC mode; closes immediately on `ESC`), and a conditional 22px preview bar featuring a one-click `[KST 기준 ⇄]` / `[UTC 기준 ⇄]` badge — verified by 22 automated JUnit 5 tests.
 
 ### Changelog (`v0.3.1`)
 
@@ -98,7 +104,7 @@
 ./gradlew buildPlugin --no-daemon
 ```
 
-Generated archive: `build/distributions/maekom-mongo-lens-0.3.1.zip`
+Generated archive: `build/distributions/maekom-mongo-lens-0.3.3.zip`
 
 ---
 
@@ -116,7 +122,7 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.1.zip`
 
 | 항목 | 사양 |
 | :--- | :--- |
-| **Version** | `0.3.1` |
+| **Version** | `0.3.3` |
 | **IntelliJ IDEA** | `2024.2+` (Community / Ultimate — `build.gradle.kts` `sinceBuild = "242"` 기준) |
 | **Java Runtime (JBR)** | 최소 `JDK 17` / 권장 `JDK 21` |
 | **Database Support** | `MongoDB 4.4 ~ 8.0` (Standalone, Replica Set, Atlas `mongodb+srv`) & `AWS DocumentDB 3.6 / 4.0 / 5.0` |
@@ -145,7 +151,7 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.1.zip`
 
 ### 설치 방법
 
-1. [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases)에서 **`maekom-mongo-lens-0.3.1.zip`** 파일을 다운로드합니다.
+1. [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases)에서 **`maekom-mongo-lens-0.3.3.zip`** 파일을 다운로드합니다.
 2. IntelliJ IDEA (`2024.2+`)에서 **`Settings / Preferences` → `Plugins` → ⚙️(기어 아이콘) → `Install Plugin from Disk...`** 를 선택합니다.
 3. 다운로드한 `.zip` 파일을 선택하고 IDE를 재시작합니다.
 4. 하단 ToolWindow에서 **`Maekom Mongo Lens`** 탭을 엽니다.
@@ -165,6 +171,12 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.1.zip`
    - `Filter`/`Sort`/`Project`에서 **`↑`/`↓`**·**`Enter`/`Tab`** 자동완성, `Ctrl`/`Shift` 다중 선택 우클릭 빠른 필터, 기준 필드 우클릭 → **`다른 컬렉션과 조인해서 보기...`** 로 단일/복합키 조인을 실행합니다.
 
 ---
+
+### 릴리즈 노트 (`v0.3.3` Changelog)
+
+- **상대 날짜 매크로 파서 및 영속 타임존 엔진 (`DateMacroResolver` / `MongoLensSettings`)**: `#now`, `#today`, `#yesterday`, `#thisweek`(월요일 00:00), `#thismonth`(1일 00:00), `#last15m`/`#last1hour`/`#last24h`/`#last7days`/`#last30days` 및 산술 연산(`#today-9h`, `#today+1d`, `#now-30m`)을 대소문자 무관 지원하며, 영속 저장되는 `KST`(`Asia/Seoul`)/`UTC` 타임존 기준 `00:00:00.000` 경계로 계산 후 UTC `Instant`로 변환합니다.
+- **Pre-Parse JSON 치환 및 스키마 타입별 자동 출력**: 일반 조회 `Filter`의 따옴표 없는 `{ "created_at": { "$gte": #today } }` 및 따옴표 포함 매크로를 `Document.parse()` 직전에 치환해 `JsonParseException`을 방지하며, 일반 조회·Explain·Count·양방향 선필터링/하이브리드 조인·`CompassPipelineSerializer` 전 구간에서 `Date` 필드는 `{ "$date": "..." }`, `String` 필드는 `KST(+09:00)`/`UTC(Z)` 문자열로 치환합니다(UI 입력창과 저장 북마크에는 원본 매크로 유지).
+- **미니멀 네이티브 인라인 UI/UX (`DateMacroUiHelper`)**: 추가 툴바 줄 없이 `ExtendableTextField`/Filter 우측 시계 아이콘과 `#today, #last1hour` 힌트, 포커스를 빼앗지 않는(`isFocusable = false`) 인라인 `[ KST (UTC+9) | UTC (UTC+0) ]` 팝업(UTC 모드 시 KST 시각 병기, `ESC` 즉시 닫힘), 매크로 입력 시에만 표시되는 22px 실시간 프리뷰 바 및 원클릭 `[KST 기준 ⇄]`/`[UTC 기준 ⇄]` 전환 뱃지를 구현하고 총 22개 JUnit 5 단위 테스트로 검증했습니다.
 
 ### 릴리즈 노트 (`v0.3.1` Changelog)
 
@@ -194,7 +206,7 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.1.zip`
 ./gradlew buildPlugin --no-daemon
 ```
 
-빌드 산출물: `build/distributions/maekom-mongo-lens-0.3.1.zip`
+빌드 산출물: `build/distributions/maekom-mongo-lens-0.3.3.zip`
 
 ---
 

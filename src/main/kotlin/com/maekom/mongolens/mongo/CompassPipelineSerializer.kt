@@ -6,6 +6,8 @@ import org.bson.json.JsonWriterSettings
 import org.bson.types.Decimal128
 import org.bson.types.ObjectId
 import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
 
 /**
  * Pure Kotlin (ZERO IntelliJ UI dependencies) AWS DocumentDB (3.6/4.0/5.0) & MongoDB Compass
@@ -35,6 +37,11 @@ object CompassPipelineSerializer {
     private val RELAXED_PRETTY: JsonWriterSettings = JsonWriterSettings.builder()
         .outputMode(JsonMode.RELAXED)
         .indent(true)
+        .dateTimeConverter { value, writer ->
+            writer.writeStartObject()
+            writer.writeString("\$date", DateMacroResolver.formatUtcIso(Instant.ofEpochMilli(value)))
+            writer.writeEndObject()
+        }
         .build()
 
     /**
@@ -109,12 +116,22 @@ object CompassPipelineSerializer {
     }
 
     /**
-     * Converts a condition input value using sampled schema BSON type first:
+     * Converts a condition input value using relative date macros & sampled schema BSON type first:
+     * - Date macros (`#today`, `#last7days`, etc.): returns `String` (KST `+09:00` / UTC `Z`) when schema is `String`,
+     *   or `java.util.Date` (serialized as `{ "$date": "<ISO_UTC>" }` in `JsonMode.RELAXED`) otherwise.
      * - Schema `String`: ALWAYS preserves `"1234"` as String!
      * - Schema `Int32` / `Int64` / `Double` / `Decimal128` / `Boolean` / `ObjectId`: casts strictly when valid.
      * - `_id` 24-char hex string: converts to `org.bson.types.ObjectId`.
      */
-    fun convertValueForSchemaType(fieldName: String, rawValue: String, schemaType: String?): Any? {
+    fun convertValueForSchemaType(
+        fieldName: String,
+        rawValue: String,
+        schemaType: String?,
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone(),
+        clock: Clock = Clock.systemUTC()
+    ): Any? {
+        DateMacroResolver.resolveForSchemaType(rawValue, schemaType, timezone, clock)?.let { return it }
+
         val trimmed = rawValue.trim()
         val unquoted = if (trimmed.length >= 2 &&
             ((trimmed.startsWith("\"") && trimmed.endsWith("\"")) ||
@@ -196,7 +213,9 @@ object CompassPipelineSerializer {
         filterRaw: String? = null,
         sortRaw: String? = null,
         baseFieldTypes: Map<String, String> = joinSpec.leftFieldTypes,
-        targetFieldTypesList: List<Map<String, String>> = joinSpec.targets.map { it.fieldTypes }
+        targetFieldTypesList: List<Map<String, String>> = joinSpec.targets.map { it.fieldTypes },
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone(),
+        clock: Clock = Clock.systemUTC()
     ): List<Document> {
         val stages = mutableListOf<Document>()
 
@@ -204,7 +223,14 @@ object CompassPipelineSerializer {
         val baseClauses = mutableListOf<Document>()
         val cleanFilter = filterRaw?.trim().orEmpty()
         if (cleanFilter.isNotEmpty() && cleanFilter != "{}") {
-            runCatching { Document.parse(cleanFilter) }.getOrNull()
+            val preParsedFilter = DateMacroResolver.replaceDateMacrosInJson(
+                json = cleanFilter,
+                timezone = timezone,
+                clock = clock,
+                fieldTypes = baseFieldTypes
+            )
+            val normalizedFilter = MongoShellNormalizer.normalizeToExtendedJson(preParsedFilter, baseFieldTypes)
+            runCatching { Document.parse(normalizedFilter) }.getOrNull()
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { baseClauses.add(it) }
         }
@@ -213,7 +239,7 @@ object CompassPipelineSerializer {
             if (cleanField.isEmpty()) continue
             if (cond.operator.requiresValue && cond.rawValue.isBlank()) continue
             val schemaType = baseFieldTypes[cleanField] ?: baseFieldTypes[cleanField.substringAfterLast('.')]
-            baseClauses.add(buildConditionMatchDoc(cleanField, cond.operator, cond.rawValue, schemaType))
+            baseClauses.add(buildConditionMatchDoc(cleanField, cond.operator, cond.rawValue, schemaType, timezone, clock))
         }
         mergeMatchClauses(baseClauses)?.let { mergedBaseMatch ->
             stages.add(Document("\$match", mergedBaseMatch))
@@ -287,7 +313,7 @@ object CompassPipelineSerializer {
                 for (cond in targetConds) {
                     val cf = stripUiCollectionPrefix(cond.field)
                     val st = targetTypes[cf] ?: targetTypes[cf.substringAfterLast('.')]
-                    filterConds.add(buildFilterItemExpression(cf, cond.operator, cond.rawValue, st))
+                    filterConds.add(buildFilterItemExpression(cf, cond.operator, cond.rawValue, st, timezone, clock))
                 }
 
                 val filterExpr = Document(
@@ -394,14 +420,18 @@ object CompassPipelineSerializer {
         filterRaw: String? = null,
         sortRaw: String? = null,
         baseFieldTypes: Map<String, String> = joinSpec.leftFieldTypes,
-        targetFieldTypesList: List<Map<String, String>> = joinSpec.targets.map { it.fieldTypes }
+        targetFieldTypesList: List<Map<String, String>> = joinSpec.targets.map { it.fieldTypes },
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone(),
+        clock: Clock = Clock.systemUTC()
     ): String {
         val stages = buildCompassPipelineDocuments(
             joinSpec = joinSpec,
             filterRaw = filterRaw,
             sortRaw = sortRaw,
             baseFieldTypes = baseFieldTypes,
-            targetFieldTypesList = targetFieldTypesList
+            targetFieldTypesList = targetFieldTypesList,
+            timezone = timezone,
+            clock = clock
         )
         return stages.joinToString(separator = ",\n", prefix = "[\n", postfix = "\n]") { stage ->
             stage.toJson(RELAXED_PRETTY)
@@ -449,24 +479,26 @@ object CompassPipelineSerializer {
         fieldPath: String,
         operator: JoinConditionOperator,
         rawValue: String,
-        schemaType: String?
+        schemaType: String?,
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone(),
+        clock: Clock = Clock.systemUTC()
     ): Document {
         val itemRef = "\$\$item.$fieldPath"
         return when (operator) {
             JoinConditionOperator.EQ ->
-                Document("\$eq", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType))))
+                Document("\$eq", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock))))
             JoinConditionOperator.NE ->
-                Document("\$ne", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType))))
+                Document("\$ne", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock))))
             JoinConditionOperator.GT ->
-                Document("\$gt", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType))))
+                Document("\$gt", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock))))
             JoinConditionOperator.GTE ->
-                Document("\$gte", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType))))
+                Document("\$gte", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock))))
             JoinConditionOperator.LT ->
-                Document("\$lt", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType))))
+                Document("\$lt", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock))))
             JoinConditionOperator.LTE ->
-                Document("\$lte", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType))))
+                Document("\$lte", listOf(itemRef, wrapAggLiteral(convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock))))
             JoinConditionOperator.IN -> {
-                val values = splitCommaValues(rawValue).map { wrapAggLiteral(convertValueForSchemaType(fieldPath, it, schemaType)) }
+                val values = splitCommaValues(rawValue).map { wrapAggLiteral(convertValueForSchemaType(fieldPath, it, schemaType, timezone, clock)) }
                 Document("\$in", listOf(itemRef, values))
             }
             JoinConditionOperator.IS_NOT_EMPTY -> Document(
@@ -529,17 +561,19 @@ object CompassPipelineSerializer {
         fieldPath: String,
         operator: JoinConditionOperator,
         rawValue: String,
-        schemaType: String?
+        schemaType: String?,
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone(),
+        clock: Clock = Clock.systemUTC()
     ): Document {
         return when (operator) {
-            JoinConditionOperator.EQ -> Document(fieldPath, convertValueForSchemaType(fieldPath, rawValue, schemaType))
-            JoinConditionOperator.NE -> Document(fieldPath, Document("\$ne", convertValueForSchemaType(fieldPath, rawValue, schemaType)))
-            JoinConditionOperator.GT -> Document(fieldPath, Document("\$gt", convertValueForSchemaType(fieldPath, rawValue, schemaType)))
-            JoinConditionOperator.GTE -> Document(fieldPath, Document("\$gte", convertValueForSchemaType(fieldPath, rawValue, schemaType)))
-            JoinConditionOperator.LT -> Document(fieldPath, Document("\$lt", convertValueForSchemaType(fieldPath, rawValue, schemaType)))
-            JoinConditionOperator.LTE -> Document(fieldPath, Document("\$lte", convertValueForSchemaType(fieldPath, rawValue, schemaType)))
+            JoinConditionOperator.EQ -> Document(fieldPath, convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock))
+            JoinConditionOperator.NE -> Document(fieldPath, Document("\$ne", convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock)))
+            JoinConditionOperator.GT -> Document(fieldPath, Document("\$gt", convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock)))
+            JoinConditionOperator.GTE -> Document(fieldPath, Document("\$gte", convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock)))
+            JoinConditionOperator.LT -> Document(fieldPath, Document("\$lt", convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock)))
+            JoinConditionOperator.LTE -> Document(fieldPath, Document("\$lte", convertValueForSchemaType(fieldPath, rawValue, schemaType, timezone, clock)))
             JoinConditionOperator.IN -> {
-                val values = splitCommaValues(rawValue).map { convertValueForSchemaType(fieldPath, it, schemaType) }
+                val values = splitCommaValues(rawValue).map { convertValueForSchemaType(fieldPath, it, schemaType, timezone, clock) }
                 Document(fieldPath, Document("\$in", values))
             }
             JoinConditionOperator.IS_NOT_EMPTY -> Document(

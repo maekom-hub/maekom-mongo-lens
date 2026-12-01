@@ -15,6 +15,12 @@
     ]]></description>
 
     <change-notes><![CDATA[
+        <h3>v0.3.3</h3>
+        <ul>
+            <li><b>Relative Date Macro Engine &amp; Persistent Timezone (<code>DateMacroResolver</code> / <code>MongoLensSettings</code>):</b> Supports case-insensitive tokens (<code>#now</code>, <code>#today</code>, <code>#yesterday</code>, <code>#thisweek</code>, <code>#thismonth</code>, <code>#last15m</code>, <code>#last1hour</code>, <code>#last24h</code>, <code>#last7days</code>, <code>#last30days</code>) plus arithmetic modifiers (<code>#today-9h</code>, <code>#today+1d</code>, <code>#now-30m</code>), computing day/week/month boundaries at <code>00:00:00.000</code> in the persisted <code>KST</code> (<code>Asia/Seoul</code>) or <code>UTC</code> timezone.</li>
+            <li><b>Pre-Parse JSON Replacement &amp; Schema-Aware Output:</b> Replaces both unquoted (<code>{ "created_at": { "$gte": #today } }</code>) and quoted macros before <code>Document.parse()</code> across Find, Explain, Count, Bidirectional Pre-Filter Join, Hybrid Join, and Compass Pipeline Copy — outputting BSON <code>Date</code> (<code>{ "$date": "..." }</code>) for Date/general fields and timezone-formatted ISO strings (<code>+09:00</code> / <code>Z</code>) for <code>String</code> schema fields while preserving raw macro strings in UI inputs and saved bookmarks.</li>
+            <li><b>Minimal Native Inline UI/UX:</b> Integrates a theme-aware right-side clock icon (<code>ExtendableTextField</code> / inline Filter button) with <code>#today, #last1hour</code> placeholders, a non-focusable (<code>isFocusable = false</code>) inline macro popup with <code>[ KST (UTC+9) | UTC (UTC+0) ]</code> toggle and live KST/UTC timestamps (closing immediately on <code>ESC</code>), and a conditional 22px live preview bar with a one-click <code>[KST 기준 ⇄]</code> / <code>[UTC 기준 ⇄]</code> toggle pill.</li>
+        </ul>
         <h3>v0.3.1</h3>
         <ul>
             <li><b>Configurable Query Timeout (Default 40s) + Dual Timeout Guard &amp; Guidance Popup:</b> Added persistent <code>Query Timeout (sec)</code> (5–600s, default 40s) in the top-right Settings (⚙) menu via <code>MongoLensSettings</code> (<code>PersistentStateComponent</code>), pairing server-side <code>maxTimeMS</code> (with automatic AWS DocumentDB unsupported-option retry) with a client-side watchdog timer and a once-per-run <code>TimeoutGuideDialog</code> with a direct <code>Open Timeout Settings</code> button.</li>

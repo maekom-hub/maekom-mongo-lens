@@ -524,6 +524,12 @@ class MongoJsonEditor(
         val tokenInfo = extractCurrentToken(text, offset)
         val prefix = tokenInfo.token
 
+        // Yield cleanly to the Date Macro inline popup whenever typing a `#...` macro token
+        if (prefix.startsWith("#") || isInsideHashMacroPrefix(text, offset)) {
+            dismissPopup()
+            return
+        }
+
         if (!forceShow) {
             if (prefix.isEmpty()) {
                 dismissPopup()
@@ -594,6 +600,18 @@ class MongoJsonEditor(
         val caretPoint = editor.visualPositionToXY(editor.caretModel.visualPosition)
         val showPoint = Point(caretPoint.x, caretPoint.y + editor.lineHeight)
         popup.show(RelativePoint(editor.contentComponent, showPoint))
+    }
+
+    private fun isInsideHashMacroPrefix(text: String, offset: Int): Boolean {
+        if (offset <= 0) return false
+        var idx = offset - 1
+        while (idx >= 0) {
+            val ch = text[idx]
+            if (ch == '#') return true
+            if (!(ch.isLetterOrDigit() || ch == '+' || ch == '-')) return false
+            idx--
+        }
+        return false
     }
 
     private fun buildRankedCandidates(prefix: String): List<CompletionCandidate> {

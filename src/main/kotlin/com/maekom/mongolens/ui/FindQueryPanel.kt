@@ -149,9 +149,31 @@ class FindQueryPanel(
 
     private val filterEditor = createUnifiedQueryEditor(
         maxVisibleLines = 6,
-        placeholder = "Type a Query: { field: 'value' }",
+        placeholder = "Type a Query: { field: 'value' }  (#today, #last1hour)",
         completionMode = MongoJsonEditor.CompletionMode.FILTER
     )
+
+    private val filterMacroPreviewBar = DateMacroUiHelper.DateMacroPreviewBar(
+        parentDisposable = this,
+        onVisibilityChanged = { revalidateHierarchy() }
+    )
+
+    private val filterMacroController = DateMacroUiHelper.FilterEditorMacroController(
+        project = project,
+        filterEditor = filterEditor,
+        previewBar = filterMacroPreviewBar
+    )
+
+    private val filterInputCompositePanel = JPanel(BorderLayout(0, 0)).apply {
+        isOpaque = false
+        val inputLine = JPanel(BorderLayout(2, 0)).apply {
+            isOpaque = false
+            add(filterEditor, BorderLayout.CENTER)
+            add(filterMacroController.inlineClockButton, BorderLayout.EAST)
+        }
+        add(inputLine, BorderLayout.CENTER)
+        add(filterMacroPreviewBar, BorderLayout.SOUTH)
+    }
 
     private val sortEditor = createUnifiedQueryEditor(
         maxVisibleLines = 4,
@@ -325,6 +347,15 @@ class FindQueryPanel(
 
         filterEditor.isEnabled = states.filterInputEnabled
         filterEditor.toolTipText = disabledTip
+        filterMacroController.inlineClockButton.isEnabled = states.filterInputEnabled
+        filterMacroController.inlineClockButton.toolTipText = if (states.filterInputEnabled) {
+            I18n.t("macro.icon.tooltip")
+        } else {
+            disabledTip
+        }
+        if (!states.filterInputEnabled) {
+            filterMacroController.dismissPopup()
+        }
         sortEditor.isEnabled = states.sortInputEnabled
         sortEditor.toolTipText = disabledTip
         projectEditor.isEnabled = states.projectInputEnabled
@@ -443,12 +474,12 @@ class FindQueryPanel(
         // Unified 3-column GridBagLayout:
         // Col 0 (fixed label width) | Col 1 (weightx=1.0, HORIZONTAL: Filter / Sort / Project) | Col 2 (right actions)
 
-        // Row 0: Filter
+        // Row 0: Filter (with inline clock icon + conditional 22px macro preview bar)
         queryGridPanel.add(filterLabel, GridBagConstraints().apply {
             gridx = 0; gridy = 0; weightx = 0.0
             fill = GridBagConstraints.NONE; anchor = GridBagConstraints.NORTHWEST; insets = rowInsets
         })
-        queryGridPanel.add(filterEditor, GridBagConstraints().apply {
+        queryGridPanel.add(filterInputCompositePanel, GridBagConstraints().apply {
             gridx = 1; gridy = 0; weightx = 1.0
             fill = GridBagConstraints.HORIZONTAL; anchor = GridBagConstraints.NORTH; insets = rowInsets
         })
@@ -938,8 +969,18 @@ class FindQueryPanel(
 
         resultViewer.resetTableBatchDecryption()
         filterEditor.dismissPopup()
+        filterMacroController.dismissPopup()
         sortEditor.dismissPopup()
         projectEditor.dismissPopup()
+
+        val schemaFieldTypesSnapshot: Map<String, String> = fieldTypesSupplier().mapValues { (_, t) ->
+            when (t) {
+                SmartInValueType.STRING -> "String"
+                SmartInValueType.OBJECT_ID -> "ObjectId"
+                SmartInValueType.NUMBER -> "Number"
+                SmartInValueType.AUTO -> "Auto"
+            }
+        }
 
         // Blank input safely falls back to "{}" — placeholder text is NEVER sent as a query
         val filterRaw = filterEditor.safeText().ifEmpty { "{}" }
@@ -1010,7 +1051,8 @@ class FindQueryPanel(
                         sortRaw = sortRaw,
                         skip = skip,
                         limit = limit,
-                        executionControl = executionControl
+                        executionControl = executionControl,
+                        fieldTypes = schemaFieldTypesSnapshot
                     )
                 }
 
@@ -1105,7 +1147,8 @@ class FindQueryPanel(
                                 sortRaw = sortRaw,
                                 skip = skip,
                                 limit = limit,
-                                forceRefresh = forceMetaRefresh
+                                forceRefresh = forceMetaRefresh,
+                                fieldTypes = schemaFieldTypesSnapshot
                             )
                         }
                     }.getOrNull() ?: return@submit
@@ -1239,6 +1282,7 @@ class FindQueryPanel(
         isDisposedFlag.set(true)
         stopActiveQuery(updateUi = false)
         filterEditor.dismissPopup()
+        filterMacroController.dismissPopup()
         sortEditor.dismissPopup()
         projectEditor.dismissPopup()
     }

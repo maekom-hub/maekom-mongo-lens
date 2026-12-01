@@ -847,7 +847,9 @@ data class JoinSpec(
         private val intRegex = Regex("^-?(?:0|[1-9]\\d*)$")
         private val decimalRegex = Regex("^-?(?:0|[1-9]\\d*)\\.\\d+$")
 
-        fun parseTypedValue(fieldName: String, raw: String): BsonValue {
+        fun parseTypedValue(fieldName: String, raw: String, schemaType: String? = null): BsonValue {
+            DateMacroResolver.resolveToBsonValue(raw, schemaType)?.let { return it }
+
             val trimmed = raw.trim()
             if (trimmed.length >= 2 &&
                 ((trimmed.startsWith("\"") && trimmed.endsWith("\"")) ||
@@ -872,13 +874,13 @@ data class JoinSpec(
             return BsonString(trimmed)
         }
 
-        fun parseInList(fieldName: String, raw: String): BsonArray {
+        fun parseInList(fieldName: String, raw: String, schemaType: String? = null): BsonArray {
             val parts = splitCommaRespectingQuotes(raw)
             val arr = BsonArray()
             for (part in parts) {
                 val trimmed = part.trim()
                 if (trimmed.isNotEmpty()) {
-                    arr.add(parseTypedValue(fieldName, trimmed))
+                    arr.add(parseTypedValue(fieldName, trimmed, schemaType))
                 }
             }
             return arr

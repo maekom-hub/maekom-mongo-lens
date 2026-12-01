@@ -206,13 +206,18 @@ object MultiKeyJoinFilterEngine {
     /**
      * Evaluates target `WHERE AND` conditions against a candidate joined child document in memory.
      */
-    fun childMatchesConditions(childDoc: BsonDocument, conditions: List<JoinCondition>): Boolean {
+    fun childMatchesConditions(
+        childDoc: BsonDocument,
+        conditions: List<JoinCondition>,
+        fieldTypes: Map<String, String> = emptyMap()
+    ): Boolean {
         for (cond in conditions) {
             val field = cond.field.trim()
             if (field.isEmpty()) continue
             if (cond.operator.requiresValue && cond.rawValue.isBlank()) continue
             val vals = extractFlattenedValues(childDoc, field)
             val leaf = field.substringAfterLast('.')
+            val schemaType = fieldTypes[field] ?: fieldTypes[leaf]
 
             val ok = when (cond.operator) {
                 JoinConditionOperator.IS_NOT_EMPTY -> vals.any { v ->
@@ -222,31 +227,31 @@ object MultiKeyJoinFilterEngine {
                     v is BsonNull || (v is BsonString && v.value.isEmpty())
                 }
                 JoinConditionOperator.EQ -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
                     vals.any { bsonValuesEqual(it, target) }
                 }
                 JoinConditionOperator.NE -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
                     vals.none { bsonValuesEqual(it, target) }
                 }
                 JoinConditionOperator.GT -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
                     vals.any { (compareBsonValues(it, target) ?: -1) > 0 }
                 }
                 JoinConditionOperator.GTE -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
                     vals.any { (compareBsonValues(it, target) ?: -1) >= 0 }
                 }
                 JoinConditionOperator.LT -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
                     vals.any { (compareBsonValues(it, target) ?: 1) < 0 }
                 }
                 JoinConditionOperator.LTE -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
                     vals.any { (compareBsonValues(it, target) ?: 1) <= 0 }
                 }
                 JoinConditionOperator.IN -> {
-                    val list = JoinSpec.parseInList(leaf, cond.rawValue)
+                    val list = JoinSpec.parseInList(leaf, cond.rawValue, schemaType)
                     vals.any { lv -> list.any { rv -> bsonValuesEqual(lv, rv) } }
                 }
             }
@@ -328,7 +333,7 @@ object MultiKeyJoinFilterEngine {
                     for (elem in rawArr) {
                         val childDoc = elem as? BsonDocument ?: continue
                         if (childMatchesRemainingPairs(parent, childDoc, remainingPairs, resolver) &&
-                            childMatchesConditions(childDoc, target.conditions)
+                            childMatchesConditions(childDoc, target.conditions, target.fieldTypes)
                         ) {
                             matchedChildren.add(childDoc)
                         }

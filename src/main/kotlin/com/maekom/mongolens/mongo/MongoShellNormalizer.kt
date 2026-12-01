@@ -38,18 +38,18 @@ object MongoShellNormalizer {
 
     fun formatCompact(doc: BsonDocument): String = doc.toJson(relaxedCompactSettings)
 
-    fun parseBsonDocument(raw: String?): BsonDocument {
+    fun parseBsonDocument(raw: String?, fieldTypes: Map<String, String> = emptyMap()): BsonDocument {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isEmpty()) return BsonDocument()
-        val normalized = normalizeToExtendedJson(trimmed)
+        val normalized = normalizeToExtendedJson(trimmed, fieldTypes)
         if (normalized.isEmpty()) return BsonDocument()
         return BsonDocument.parse(normalized)
     }
 
-    fun parsePipeline(raw: String?): List<BsonDocument> {
+    fun parsePipeline(raw: String?, fieldTypes: Map<String, String> = emptyMap()): List<BsonDocument> {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isEmpty()) return emptyList()
-        val normalized = normalizeToExtendedJson(trimmed)
+        val normalized = normalizeToExtendedJson(trimmed, fieldTypes)
         if (normalized.isEmpty()) return emptyList()
         val array = BsonArray.parse(normalized)
         return array.mapIndexed { idx, value ->
@@ -60,9 +60,10 @@ object MongoShellNormalizer {
         }
     }
 
-    fun normalizeToExtendedJson(input: String): String {
+    fun normalizeToExtendedJson(input: String, fieldTypes: Map<String, String> = emptyMap()): String {
         val noComments = stripComments(input)
-        val withHelpers = replaceShellConstructorsOutsideStrings(noComments)
+        val withDateMacros = DateMacroResolver.replaceDateMacrosInJson(noComments, fieldTypes = fieldTypes)
+        val withHelpers = replaceShellConstructorsOutsideStrings(withDateMacros)
         val doubleQuoted = convertSingleQuotesToDoubleQuotes(withHelpers)
         val quotedKeys = quoteUnquotedKeys(doubleQuoted)
         return removeTrailingCommas(quotedKeys).trim()
