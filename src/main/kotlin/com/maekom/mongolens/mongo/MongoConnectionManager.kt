@@ -508,11 +508,17 @@ class MongoConnectionManager(project: Project) : Disposable {
         pageSize: Int?,
         forceRefresh: Boolean = false,
         executionControl: QueryExecutionControl? = null,
-        clock: java.time.Clock = java.time.Clock.systemUTC()
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): QueryExecutionResult {
         val safePage = pageIndex.coerceAtLeast(0)
         val safePageSize = pageSize?.coerceIn(1, JoinSpec.MAX_UNLIMITED_DOCS)
-        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, joinSpec.leftFieldTypes, clock)
+        val filter = MongoShellNormalizer.parseBsonDocument(
+            raw = filterRaw?.trim().orEmpty().ifEmpty { "{}" },
+            fieldTypes = joinSpec.leftFieldTypes,
+            clock = clock,
+            timezone = timezone
+        )
         val sort = MongoShellNormalizer.parseBsonDocument(sortRaw?.trim().orEmpty().ifEmpty { "{}" })
         val timeoutMs = MongoLensSettings.getInstance().queryTimeoutMillis()
 
@@ -531,7 +537,9 @@ class MongoConnectionManager(project: Project) : Disposable {
                 safePageSize = safePageSize,
                 forceRefresh = forceRefresh,
                 executionControl = executionControl,
-                startNs = startNs
+                startNs = startNs,
+                clock = clock,
+                timezone = timezone
             )
             if (preFilterResult != null) {
                 return preFilterResult
@@ -549,7 +557,9 @@ class MongoConnectionManager(project: Project) : Disposable {
                 safePage = safePage,
                 safePageSize = safePageSize,
                 forceRefresh = forceRefresh,
-                executionControl = executionControl
+                executionControl = executionControl,
+                clock = clock,
+                timezone = timezone
             )
         }
 
@@ -591,7 +601,9 @@ class MongoConnectionManager(project: Project) : Disposable {
                     safePage = safePage,
                     safePageSize = safePageSize,
                     forceRefresh = true,
-                    executionControl = executionControl
+                    executionControl = executionControl,
+                    clock = clock,
+                    timezone = timezone
                 )
             }
             throw t
@@ -652,7 +664,9 @@ class MongoConnectionManager(project: Project) : Disposable {
         safePageSize: Int?,
         forceRefresh: Boolean,
         executionControl: QueryExecutionControl?,
-        startNs: Long
+        startNs: Long,
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): QueryExecutionResult? {
         val timeoutMs = MongoLensSettings.getInstance().queryTimeoutMillis()
         val signature = hybridJoinCache.buildSignature(
@@ -661,7 +675,7 @@ class MongoConnectionManager(project: Project) : Disposable {
             leftCollection = joinSpec.leftCollection,
             filterJson = filter.toJson(),
             sortJson = sort.toJson(),
-            joinSpecSignature = "prefilter::${joinSpec.cacheSignatureSegment()}"
+            joinSpecSignature = "prefilter::tz=${timezone.code}::ts=${clock.instant().toEpochMilli()}::${joinSpec.cacheSignatureSegment()}"
         )
 
         val cachedSlice = if (!forceRefresh) {
@@ -705,7 +719,9 @@ class MongoConnectionManager(project: Project) : Disposable {
                 joinSpec = joinSpec,
                 topFilter = filter,
                 sort = sort,
-                resultLimit = engineLimit
+                resultLimit = engineLimit,
+                clock = clock,
+                timezone = timezone
             )) {
                 is BidirectionalPreFilterJoinEngine.PreFilterExecutionResult.FallbackToLookup -> return null
                 is BidirectionalPreFilterJoinEngine.PreFilterExecutionResult.Completed -> {
@@ -750,7 +766,9 @@ class MongoConnectionManager(project: Project) : Disposable {
         safePage: Int,
         safePageSize: Int?,
         forceRefresh: Boolean,
-        executionControl: QueryExecutionControl? = null
+        executionControl: QueryExecutionControl? = null,
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): QueryExecutionResult {
         val startNs = System.nanoTime()
         val timeoutMs = MongoLensSettings.getInstance().queryTimeoutMillis()
@@ -760,7 +778,7 @@ class MongoConnectionManager(project: Project) : Disposable {
             leftCollection = joinSpec.leftCollection,
             filterJson = filter.toJson(),
             sortJson = sort.toJson(),
-            joinSpecSignature = joinSpec.cacheSignatureSegment()
+            joinSpecSignature = "hybrid::tz=${timezone.code}::ts=${clock.instant().toEpochMilli()}::${joinSpec.cacheSignatureSegment()}"
         )
 
         val slice = if (!forceRefresh) {
@@ -790,7 +808,7 @@ class MongoConnectionManager(project: Project) : Disposable {
                     drainCursorCancellably(iterable, executionControl)
                 }
             )
-            val shapedDocs = MultiKeyJoinFilterEngine.applyFullHybridJoinShaping(rawDbDocs, joinSpec)
+            val shapedDocs = MultiKeyJoinFilterEngine.applyFullHybridJoinShaping(rawDbDocs, joinSpec, clock, timezone)
             hybridJoinCache.putAndSlice(profile.id, signature, shapedDocs, safePage, safePageSize)
         }
 
@@ -827,10 +845,11 @@ class MongoConnectionManager(project: Project) : Disposable {
         pageIndex: Int,
         pageSize: Int?,
         forceRefresh: Boolean = false,
-        clock: java.time.Clock = java.time.Clock.systemUTC()
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): TrailingQueryMetadata {
         val filter = runCatching {
-            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, joinSpec.leftFieldTypes, clock)
+            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, joinSpec.leftFieldTypes, clock, timezone)
         }.getOrDefault(BsonDocument())
         val sort = runCatching {
             MongoShellNormalizer.parseBsonDocument(sortRaw?.trim().orEmpty().ifEmpty { "{}" })
@@ -927,9 +946,10 @@ class MongoConnectionManager(project: Project) : Disposable {
         limit: Int,
         executionControl: QueryExecutionControl? = null,
         fieldTypes: Map<String, String> = emptyMap(),
-        clock: java.time.Clock = java.time.Clock.systemUTC()
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): QueryExecutionResult {
-        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, fieldTypes, clock)
+        val filter = MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, fieldTypes, clock, timezone)
         val projection = MongoShellNormalizer.parseBsonDocument(projectionRaw?.trim().orEmpty().ifEmpty { "{}" })
         val sort = MongoShellNormalizer.parseBsonDocument(sortRaw?.trim().orEmpty().ifEmpty { "{}" })
 
@@ -940,13 +960,14 @@ class MongoConnectionManager(project: Project) : Disposable {
         val startNs = System.nanoTime()
         val safeSkip = skip.coerceAtLeast(0)
         val safeLimit = limit.coerceIn(1, 5000)
+        val probeLimit = safeLimit + 1
         val timeoutMs = MongoLensSettings.getInstance().queryTimeoutMillis()
 
         fun buildFindIterable(applyMaxTime: Boolean): com.mongodb.client.FindIterable<BsonDocument> {
             val it = coll.find(filter)
                 .skip(safeSkip)
-                .limit(safeLimit)
-                .batchSize(safeLimit)
+                .limit(probeLimit)
+                .batchSize(probeLimit)
             if (applyMaxTime) {
                 it.maxTime(timeoutMs, TimeUnit.MILLISECONDS)
             }
@@ -955,11 +976,13 @@ class MongoConnectionManager(project: Project) : Disposable {
             return it
         }
 
-        val docs = executeWithMaxTimeFallback(
+        val rawDocs = executeWithMaxTimeFallback(
             timeoutMs = timeoutMs,
             withMaxTime = { drainCursorCancellably(buildFindIterable(applyMaxTime = true), executionControl) },
             withoutMaxTime = { drainCursorCancellably(buildFindIterable(applyMaxTime = false), executionControl) }
         )
+        val hasNext = rawDocs.size > safeLimit
+        val docs = if (hasNext) rawDocs.take(safeLimit) else rawDocs
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
 
         val isUnfilteredPreview = filter.isEmpty() && sort.isEmpty()
@@ -978,7 +1001,8 @@ class MongoConnectionManager(project: Project) : Disposable {
             scanType = if (isUnfilteredPreview) IndexScanType.NO_FILTER_PREVIEW else IndexScanType.UNKNOWN,
             indexName = null,
             sampledFields = sampledFields,
-            sampledFieldTypes = sampledFieldTypes
+            sampledFieldTypes = sampledFieldTypes,
+            hasNextPage = hasNext
         )
     }
 
@@ -1002,10 +1026,11 @@ class MongoConnectionManager(project: Project) : Disposable {
         limit: Int,
         forceRefresh: Boolean = false,
         fieldTypes: Map<String, String> = emptyMap(),
-        clock: java.time.Clock = java.time.Clock.systemUTC()
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): TrailingQueryMetadata {
         val filter = runCatching {
-            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, fieldTypes, clock)
+            MongoShellNormalizer.parseBsonDocument(filterRaw?.trim().orEmpty().ifEmpty { "{}" }, fieldTypes, clock, timezone)
         }.getOrDefault(BsonDocument())
         val projection = runCatching {
             MongoShellNormalizer.parseBsonDocument(projectionRaw?.trim().orEmpty().ifEmpty { "{}" })

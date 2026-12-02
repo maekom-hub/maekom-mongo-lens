@@ -2,8 +2,88 @@ package com.maekom.mongolens.mongo
 
 import com.maekom.mongolens.config.MongoLensSettings
 import com.mongodb.client.MongoCursor
+import org.bson.BsonDocument
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Immutable snapshot captured when a user clicks `Find` (fresh query execution) and reused across
+ * `Next` / `Prev` pagination, `Explain`, and `Copy Pipeline` so date macros (`#today`, `#last1hour`, etc.)
+ * and the active timezone (`KST` / `UTC`) NEVER drift mid-pagination even if time advances or the user
+ * toggles `[KST ⇄ UTC]` in the preview bar before clicking `Next`/`Prev`.
+ */
+data class QueryPaginationSnapshot(
+    val snapshotInstant: Instant,
+    val timezone: DateMacroResolver.MacroTimezone,
+    val filterRaw: String,
+    val projectionRaw: String = "{}",
+    val sortRaw: String = "{}",
+    val schemaFieldTypes: Map<String, String> = emptyMap()
+) {
+    fun clock(): Clock = Clock.fixed(snapshotInstant, ZoneOffset.UTC)
+
+    fun resolvedFilterDocument(): BsonDocument =
+        MongoShellNormalizer.parseBsonDocument(
+            raw = filterRaw.trim().ifEmpty { "{}" },
+            fieldTypes = schemaFieldTypes,
+            clock = clock(),
+            timezone = timezone
+        )
+
+    fun cacheSignatureSegment(): String =
+        "tz=${timezone.code}::ts=${snapshotInstant.toEpochMilli()}"
+}
+
+/**
+ * Pure Kotlin pagination offset & `limit + 1` probe calculator guaranteeing zero missing/duplicate rows
+ * and exact `hasNextPage` / `hasPrevPage` boundary flags across round-trip page navigation.
+ */
+object PaginationStateCalculator {
+
+    data class NormalFindPageSlice(
+        val pageIndex: Int,
+        val skipOffset: Int,
+        val pageSize: Int,
+        val documents: List<BsonDocument>,
+        val hasPrevPage: Boolean,
+        val hasNextPage: Boolean
+    )
+
+    fun computeSkipOffset(pageIndex: Int, pageSize: Int): Int =
+        pageIndex.coerceAtLeast(0) * pageSize.coerceAtLeast(1)
+
+    fun nextPageIndex(currentPageIndex: Int, hasNextPage: Boolean): Int =
+        if (hasNextPage) currentPageIndex.coerceAtLeast(0) + 1 else currentPageIndex.coerceAtLeast(0)
+
+    fun prevPageIndex(currentPageIndex: Int): Int =
+        (currentPageIndex - 1).coerceAtLeast(0)
+
+    /**
+     * Converts a `limit + 1` probed document batch into an exact page slice with deterministic `hasNextPage`.
+     */
+    fun sliceNormalFindProbe(
+        probedDocs: List<BsonDocument>,
+        pageIndex: Int,
+        pageSize: Int
+    ): NormalFindPageSlice {
+        val safePage = pageIndex.coerceAtLeast(0)
+        val safeSize = pageSize.coerceAtLeast(1)
+        val hasNext = probedDocs.size > safeSize
+        val docs = if (hasNext) probedDocs.take(safeSize) else probedDocs
+        val skip = computeSkipOffset(safePage, safeSize)
+        return NormalFindPageSlice(
+            pageIndex = safePage,
+            skipOffset = skip,
+            pageSize = safeSize,
+            documents = docs,
+            hasPrevPage = skip > 0,
+            hasNextPage = hasNext
+        )
+    }
+}
 
 /**
  * Callback bridge passed into `MongoConnectionManager` query methods so per-tab execution controls

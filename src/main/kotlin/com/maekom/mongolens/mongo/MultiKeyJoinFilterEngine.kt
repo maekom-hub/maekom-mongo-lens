@@ -209,7 +209,9 @@ object MultiKeyJoinFilterEngine {
     fun childMatchesConditions(
         childDoc: BsonDocument,
         conditions: List<JoinCondition>,
-        fieldTypes: Map<String, String> = emptyMap()
+        fieldTypes: Map<String, String> = emptyMap(),
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): Boolean {
         for (cond in conditions) {
             val field = cond.field.trim()
@@ -227,31 +229,31 @@ object MultiKeyJoinFilterEngine {
                     v is BsonNull || (v is BsonString && v.value.isEmpty())
                 }
                 JoinConditionOperator.EQ -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType, clock, timezone)
                     vals.any { bsonValuesEqual(it, target) }
                 }
                 JoinConditionOperator.NE -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType, clock, timezone)
                     vals.none { bsonValuesEqual(it, target) }
                 }
                 JoinConditionOperator.GT -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType, clock, timezone)
                     vals.any { (compareBsonValues(it, target) ?: -1) > 0 }
                 }
                 JoinConditionOperator.GTE -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType, clock, timezone)
                     vals.any { (compareBsonValues(it, target) ?: -1) >= 0 }
                 }
                 JoinConditionOperator.LT -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType, clock, timezone)
                     vals.any { (compareBsonValues(it, target) ?: 1) < 0 }
                 }
                 JoinConditionOperator.LTE -> {
-                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType)
+                    val target = JoinSpec.parseTypedValue(leaf, cond.rawValue, schemaType, clock, timezone)
                     vals.any { (compareBsonValues(it, target) ?: 1) <= 0 }
                 }
                 JoinConditionOperator.IN -> {
-                    val list = JoinSpec.parseInList(leaf, cond.rawValue, schemaType)
+                    val list = JoinSpec.parseInList(leaf, cond.rawValue, schemaType, clock, timezone)
                     vals.any { lv -> list.any { rv -> bsonValuesEqual(lv, rv) } }
                 }
             }
@@ -306,7 +308,9 @@ object MultiKeyJoinFilterEngine {
      */
     fun applyFullHybridJoinShaping(
         rawDbDocs: List<BsonDocument>,
-        joinSpec: JoinSpec
+        joinSpec: JoinSpec,
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): List<BsonDocument> {
         var working: List<BsonDocument> = rawDbDocs
 
@@ -333,7 +337,7 @@ object MultiKeyJoinFilterEngine {
                     for (elem in rawArr) {
                         val childDoc = elem as? BsonDocument ?: continue
                         if (childMatchesRemainingPairs(parent, childDoc, remainingPairs, resolver) &&
-                            childMatchesConditions(childDoc, target.conditions, target.fieldTypes)
+                            childMatchesConditions(childDoc, target.conditions, target.fieldTypes, clock, timezone)
                         ) {
                             matchedChildren.add(childDoc)
                         }

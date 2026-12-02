@@ -1,7 +1,10 @@
 package com.maekom.mongolens.mongo
 
 import com.maekom.mongolens.config.MongoLensSettings
+import com.maekom.mongolens.i18n.I18n
 import org.bson.BsonDateTime
+import org.bson.BsonDocument
+import org.bson.BsonInt32
 import org.bson.BsonString
 import org.bson.Document
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -429,5 +432,297 @@ class DateMacroResolverTest {
             "🕒 [UTC 기준 ⇄] 2026-11-30T00:00:00.000Z ~ 2026-12-01T00:00:00.000Z | 한국(KST): 2026-11-30 09:00:00 ~ 2026-12-01 09:00:00",
             utcMulti!!.fullText
         )
+    }
+
+    @Test
+    fun `9 - KO and EN runtime I18n labels, operator toggles, bilingual search, and preview bar sync`() {
+        val prevLang = I18n.getLang()
+        try {
+            // 1. Korean UI mode
+            I18n.setLang(I18n.Lang.KO)
+            assertEquals("이후 (>=)", DateMacroResolver.operatorLabel("\$gte"))
+            assertEquals("이전 (<=)", DateMacroResolver.operatorLabel("\$lte"))
+            assertEquals("초과 (>)", DateMacroResolver.operatorLabel("\$gt"))
+            assertEquals("미만 (<)", DateMacroResolver.operatorLabel("\$lt"))
+            assertEquals("날짜 매크로", I18n.t("macro.popup.title"))
+            assertEquals("📅 원클릭 기간 범위", I18n.t("macro.popup.rangeSection"))
+            assertEquals("🕒 단일 시점 매크로", I18n.t("macro.popup.singleSection"))
+            assertEquals("현재 시각 (#now)", DateMacroResolver.PRESET_MACROS.first { it.token == "#now" }.displayLabel())
+            assertEquals("오늘 자정 (#today)", DateMacroResolver.PRESET_MACROS.first { it.token == "#today" }.displayLabel())
+            assertEquals("이번 달 1일 (#thismonth)", DateMacroResolver.PRESET_MACROS.first { it.token == "#thismonth" }.displayLabel())
+            assertEquals("이번 달 전체", DateMacroResolver.RANGE_PRESETS.first { it.id == "thismonth_range" }.displayLabel())
+
+            val koKstPreview = DateMacroResolver.buildPreviewInfo("""{ "c": #today }""", DateMacroResolver.MacroTimezone.KST, fixedClock)
+            assertEquals("🕒 [KST 기준 ⇄] 2026-12-01 00:00:00 → DB 쿼리(UTC): 2026-11-30T15:00:00.000Z", koKstPreview!!.fullText)
+
+            // 2. English UI mode
+            I18n.setLang(I18n.Lang.EN)
+            assertEquals("After (>=)", DateMacroResolver.operatorLabel("\$gte"))
+            assertEquals("Before (<=)", DateMacroResolver.operatorLabel("\$lte"))
+            assertEquals("Greater (>)", DateMacroResolver.operatorLabel("\$gt"))
+            assertEquals("Less (<)", DateMacroResolver.operatorLabel("\$lt"))
+            assertEquals("Date Macros", I18n.t("macro.popup.title"))
+            assertEquals("📅 One-Click Date Ranges", I18n.t("macro.popup.rangeSection"))
+            assertEquals("🕒 Single Point Macros", I18n.t("macro.popup.singleSection"))
+            assertEquals("Current Time (#now)", DateMacroResolver.PRESET_MACROS.first { it.token == "#now" }.displayLabel())
+            assertEquals("Today 00:00 (#today)", DateMacroResolver.PRESET_MACROS.first { it.token == "#today" }.displayLabel())
+            assertEquals("This Month 1st (#thismonth)", DateMacroResolver.PRESET_MACROS.first { it.token == "#thismonth" }.displayLabel())
+            assertEquals("This Month to Now", DateMacroResolver.RANGE_PRESETS.first { it.id == "thismonth_range" }.displayLabel())
+
+            val enKstPreview = DateMacroResolver.buildPreviewInfo("""{ "c": #today }""", DateMacroResolver.MacroTimezone.KST, fixedClock)
+            assertEquals("🕒 [KST Base ⇄] 2026-12-01 00:00:00 → DB Query(UTC): 2026-11-30T15:00:00.000Z", enKstPreview!!.fullText)
+            val enUtcPreview = DateMacroResolver.buildPreviewInfo("""{ "c": #today }""", DateMacroResolver.MacroTimezone.UTC, fixedClock)
+            assertEquals("🕒 [UTC Base ⇄] 2026-12-01T00:00:00.000Z | Korea(KST): 2026-12-01 09:00:00", enUtcPreview!!.fullText)
+
+            // 3. Bilingual search matches KO label, EN label, AND #token regardless of UI language
+            assertTrue(DateMacroResolver.PRESET_MACROS.first { it.token == "#yesterday" }.matchesFilter("어제"))
+            assertTrue(DateMacroResolver.PRESET_MACROS.first { it.token == "#yesterday" }.matchesFilter("Yesterday"))
+            assertTrue(DateMacroResolver.PRESET_MACROS.first { it.token == "#yesterday" }.matchesFilter("#yes"))
+            assertTrue(DateMacroResolver.RANGE_PRESETS.first { it.id == "thismonth_range" }.matchesFilter("Month"))
+            assertTrue(DateMacroResolver.RANGE_PRESETS.first { it.id == "thismonth_range" }.matchesFilter("이번달"))
+        } finally {
+            I18n.setLang(prevLang)
+        }
+    }
+
+    @Test
+    fun `10 - normal Find round-trip pagination 1-2-3-2-1 locks snapshotInstant and timezone with 0 missing or duplicate docs`() {
+        val prevTz = MongoLensSettings.getInstance().macroTimezoneMode
+        try {
+            // 25 docs inside [#last1hour, #now] window at fixedInstant (2026-12-01T01:30:00Z),
+            // plus 5 older docs outside window and 5 newer docs arriving after snapshotInstant
+            val startMs = Instant.parse("2026-12-01T00:30:00Z").toEpochMilli()
+            val endMs = fixedInstant.toEpochMilli()
+            val allDocs = buildList {
+                // 5 older docs (before #last1hour)
+                for (i in 1..5) {
+                    add(BsonDocument("_id", BsonInt32(i)).append("created_at", BsonDateTime(startMs - i * 60_000L)))
+                }
+                // 25 matching docs inside window (ids 101..125)
+                for (i in 0 until 25) {
+                    add(BsonDocument("_id", BsonInt32(101 + i)).append("created_at", BsonDateTime(startMs + i * 60_000L)))
+                }
+                // 5 newly inserted docs AFTER snapshotInstant
+                for (i in 1..5) {
+                    add(BsonDocument("_id", BsonInt32(900 + i)).append("created_at", BsonDateTime(endMs + i * 60_000L)))
+                }
+            }
+
+            // Lock QueryPaginationSnapshot at fixedInstant in KST
+            MongoLensSettings.getInstance().macroTimezoneMode = "KST"
+            val snapshot = QueryPaginationSnapshot(
+                snapshotInstant = fixedInstant,
+                timezone = DateMacroResolver.MacroTimezone.KST,
+                filterRaw = """{ "created_at": { "${'$'}gte": #last1hour, "${'$'}lte": #now } }""",
+                schemaFieldTypes = mapOf("created_at" to "Date")
+            )
+
+            fun fetchNormalPage(pageIndex: Int, pageSize: Int): PaginationStateCalculator.NormalFindPageSlice {
+                val resolvedFilter = snapshot.resolvedFilterDocument()
+                val rangeDoc = resolvedFilter.getDocument("created_at")
+                val gte = rangeDoc.getDateTime("\$gte").value
+                val lte = rangeDoc.getDateTime("\$lte").value
+                val filtered = allDocs.filter { d ->
+                    val ts = d.getDateTime("created_at").value
+                    ts in gte..lte
+                }
+                val skip = PaginationStateCalculator.computeSkipOffset(pageIndex, pageSize)
+                val probed = filtered.drop(skip).take(pageSize + 1)
+                return PaginationStateCalculator.sliceNormalFindProbe(probed, pageIndex, pageSize)
+            }
+
+            val pageSize = 10
+            val p1 = fetchNormalPage(0, pageSize)
+            assertEquals(0, p1.skipOffset)
+            assertFalse(p1.hasPrevPage)
+            assertTrue(p1.hasNextPage)
+            assertEquals((101..110).toList(), p1.documents.map { it.getInt32("_id").value })
+
+            // Simulate user toggling global timezone KST -> UTC mid-pagination!
+            MongoLensSettings.getInstance().macroTimezoneMode = "UTC"
+
+            val p2Idx = PaginationStateCalculator.nextPageIndex(p1.pageIndex, p1.hasNextPage)
+            val p2 = fetchNormalPage(p2Idx, pageSize)
+            assertEquals(10, p2.skipOffset)
+            assertTrue(p2.hasPrevPage)
+            assertTrue(p2.hasNextPage)
+            assertEquals((111..120).toList(), p2.documents.map { it.getInt32("_id").value })
+
+            val p3Idx = PaginationStateCalculator.nextPageIndex(p2.pageIndex, p2.hasNextPage)
+            val p3 = fetchNormalPage(p3Idx, pageSize)
+            assertEquals(20, p3.skipOffset)
+            assertTrue(p3.hasPrevPage)
+            assertFalse(p3.hasNextPage) // Last page boundary strictly blocks further Next clicks!
+            assertEquals((121..125).toList(), p3.documents.map { it.getInt32("_id").value })
+            assertEquals(2, PaginationStateCalculator.nextPageIndex(p3.pageIndex, p3.hasNextPage))
+
+            // Round-trip back: Page 3 -> Prev (Page 2) -> Prev (Page 1)
+            val backP2 = fetchNormalPage(PaginationStateCalculator.prevPageIndex(p3.pageIndex), pageSize)
+            assertEquals(p2.documents.map { it.getInt32("_id").value }, backP2.documents.map { it.getInt32("_id").value })
+
+            val backP1 = fetchNormalPage(PaginationStateCalculator.prevPageIndex(backP2.pageIndex), pageSize)
+            assertFalse(backP1.hasPrevPage)
+            assertEquals(p1.documents.map { it.getInt32("_id").value }, backP1.documents.map { it.getInt32("_id").value })
+
+            // Union across pages 1..3 has 25 unique docs (0 missing, 0 duplicates)
+            val allPagedIds = (p1.documents + p2.documents + p3.documents).map { it.getInt32("_id").value }
+            assertEquals(25, allPagedIds.size)
+            assertEquals(25, allPagedIds.toSet().size)
+        } finally {
+            MongoLensSettings.getInstance().macroTimezoneMode = prevTz
+        }
+    }
+
+    @Test
+    fun `11 - join view round-trip pagination 1-2-3-2-1 with yesterday range pre-filter and cache yields 0 missing or duplicates`() {
+        val prevTz = MongoLensSettings.getInstance().macroTimezoneMode
+        try {
+            // Yesterday KST: [2026-11-29T15:00:00Z, 2026-11-30T15:00:00Z)
+            val yStart = Instant.parse("2026-11-29T15:00:00Z").toEpochMilli()
+            val yEnd = Instant.parse("2026-11-30T15:00:00Z").toEpochMilli()
+
+            val orders = buildList {
+                // 25 orders inside yesterday KST range (ids 1..25)
+                for (i in 1..25) {
+                    add(
+                        BsonDocument("_id", BsonInt32(i))
+                            .append("user_id", BsonString("u_$i"))
+                            .append("created_at", BsonDateTime(yStart + i * 60_000L))
+                    )
+                }
+                // 5 trap orders outside range (today KST)
+                for (i in 26..30) {
+                    add(
+                        BsonDocument("_id", BsonInt32(i))
+                            .append("user_id", BsonString("u_$i"))
+                            .append("created_at", BsonDateTime(yEnd + i * 60_000L))
+                    )
+                }
+            }
+            val authLogs = (1..30).map { i ->
+                BsonDocument("_id", BsonInt32(1000 + i))
+                    .append("uid", BsonString("u_$i"))
+                    .append("result", BsonString("OK"))
+            }
+
+            val source = BidirectionalPreFilterJoinEngine.CollectionQuerySource { coll, filter, _, limit ->
+                val raw = if (coll == "orders") orders else authLogs
+                val filtered = raw.filter { doc ->
+                    var ok = true
+                    fun evalClause(c: BsonDocument): Boolean {
+                        for ((k, v) in c) {
+                            when (k) {
+                                "\$and" -> if (!v.asArray().all { evalClause(it.asDocument()) }) return false
+                                else -> {
+                                    val dv = doc[k]
+                                    if (v.isDocument) {
+                                        for ((op, ov) in v.asDocument()) {
+                                            when (op) {
+                                                "\$gte" -> if (dv == null || dv.asDateTime().value < ov.asDateTime().value) return false
+                                                "\$lt" -> if (dv == null || dv.asDateTime().value >= ov.asDateTime().value) return false
+                                                "\$ne" -> if (dv == ov || (ov.isNull && dv == null)) return false
+                                                "\$in" -> if (dv == null || !ov.asArray().any { MultiKeyJoinFilterEngine.bsonValuesEqual(dv, it) }) return false
+                                            }
+                                        }
+                                    } else if (!MultiKeyJoinFilterEngine.bsonValuesEqual(dv, v)) {
+                                        return false
+                                    }
+                                }
+                            }
+                        }
+                        return true
+                    }
+                    ok = evalClause(filter)
+                    ok
+                }
+                if (limit != null && limit > 0) filtered.take(limit) else filtered
+            }
+
+            val joinSpec = JoinSpec(
+                leftCollection = "orders",
+                allLeftFields = listOf("_id", "user_id", "created_at"),
+                selectedLeftFields = listOf("_id", "user_id"),
+                baseConditions = listOf(
+                    JoinCondition(JoinConditionTarget.LEFT, "created_at", JoinConditionOperator.GTE, "#yesterday"),
+                    JoinCondition(JoinConditionTarget.LEFT, "created_at", JoinConditionOperator.LT, "#today")
+                ),
+                targets = listOf(
+                    JoinTargetSpec(
+                        targetCollection = "auth_history",
+                        localField = "user_id",
+                        foreignField = "uid",
+                        matchStrategy = JoinMatchStrategy.LATEST_ONE,
+                        allColumns = listOf("uid", "result"),
+                        selectedColumns = listOf("result"),
+                        conditions = listOf(
+                            JoinCondition(JoinConditionTarget.RIGHT, "result", JoinConditionOperator.EQ, "OK")
+                        ),
+                        excludeUnmatched = true
+                    )
+                ),
+                limitOption = 10,
+                leftFieldTypes = mapOf("created_at" to "Date", "user_id" to "String")
+            )
+
+            val snapshot = QueryPaginationSnapshot(
+                snapshotInstant = fixedInstant,
+                timezone = DateMacroResolver.MacroTimezone.KST,
+                filterRaw = "{}",
+                schemaFieldTypes = joinSpec.leftFieldTypes
+            )
+            val cache = HybridJoinSessionCache()
+            val sig = cache.buildSignature(
+                connectionId = "conn-1",
+                database = "testdb",
+                leftCollection = joinSpec.leftCollection,
+                filterJson = "{}",
+                sortJson = "{}",
+                joinSpecSignature = "prefilter::${snapshot.cacheSignatureSegment()}::${joinSpec.cacheSignatureSegment()}"
+            )
+
+            // Page 1: executes pre-filter join and populates cache
+            val exec = BidirectionalPreFilterJoinEngine.execute(
+                source = source,
+                joinSpec = joinSpec,
+                resultLimit = JoinSpec.MAX_UNLIMITED_DOCS,
+                clock = snapshot.clock(),
+                timezone = snapshot.timezone
+            ) as BidirectionalPreFilterJoinEngine.PreFilterExecutionResult.Completed
+            val p1 = cache.putAndSlice("conn-1", sig, exec.documents, pageIndex = 0, pageSize = 10)
+            assertEquals(25, p1.totalCount)
+            assertEquals(10, p1.pageDocs.size)
+            assertTrue(p1.hasNextPage)
+            assertEquals(0, p1.offset)
+
+            // Toggle global timezone KST -> UTC mid-pagination: snapshot signature & cache stay rock-solid!
+            MongoLensSettings.getInstance().macroTimezoneMode = "UTC"
+
+            // Page 2 (Next)
+            val p2 = cache.getPage(sig, pageIndex = 1, pageSize = 10)!!
+            assertTrue(p2.fromCache)
+            assertEquals(10, p2.pageDocs.size)
+            assertTrue(p2.hasNextPage)
+            assertEquals(10, p2.offset)
+
+            // Page 3 (Next - last page)
+            val p3 = cache.getPage(sig, pageIndex = 2, pageSize = 10)!!
+            assertTrue(p3.fromCache)
+            assertEquals(5, p3.pageDocs.size)
+            assertFalse(p3.hasNextPage)
+            assertEquals(20, p3.offset)
+
+            // Round-trip Prev -> Page 2 -> Prev -> Page 1
+            val backP2 = cache.getPage(sig, pageIndex = 1, pageSize = 10)!!
+            val backP1 = cache.getPage(sig, pageIndex = 0, pageSize = 10)!!
+            assertEquals(p2.pageDocs.map { it.getInt32("_id").value }, backP2.pageDocs.map { it.getInt32("_id").value })
+            assertEquals(p1.pageDocs.map { it.getInt32("_id").value }, backP1.pageDocs.map { it.getInt32("_id").value })
+
+            // Exact 25 unique docs (ids 1..25), 0 missing, 0 duplicates, all joined with auth_history_result="OK"
+            val allIds = (p1.pageDocs + p2.pageDocs + p3.pageDocs).map { it.getInt32("_id").value }
+            assertEquals((1..25).toList(), allIds)
+            assertTrue((p1.pageDocs + p2.pageDocs + p3.pageDocs).all { it.getString("auth_history_result").value == "OK" })
+        } finally {
+            MongoLensSettings.getInstance().macroTimezoneMode = prevTz
+        }
     }
 }

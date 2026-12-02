@@ -552,7 +552,7 @@ object DateMacroUiHelper {
                         macroPopup.dismiss()
                     } else {
                         val anchor = filterEditor
-                        val pt = Point((anchor.width - JBUI.scale(390)).coerceAtLeast(0), anchor.height + JBUI.scale(2))
+                        val pt = Point((anchor.width - DateMacroAutoCompletePopup.POPUP_WIDTH_PX).coerceAtLeast(0), anchor.height + JBUI.scale(2))
                         macroPopup.showOrUpdate(anchor, point = pt, filterPrefix = "#")
                     }
                 }

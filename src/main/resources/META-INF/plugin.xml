@@ -15,6 +15,12 @@
     ]]></description>
 
     <change-notes><![CDATA[
+        <h3>v0.3.5</h3>
+        <ul>
+            <li><b>Full Runtime KO/EN I18n for Date Macro Popup &amp; Preview Bar (<code>MongoLensI18n</code>):</b> Dynamically localizes popup title, section headers, operator toggle buttons (<code>이후 (&gt;=)</code>–<code>미만 (&lt;)</code> / <code>After (&gt;=)</code>–<code>Less (&lt;)</code>), all 5 one-click range presets, all 11 single-point macro labels with bilingual keyword search, and the 22px bottom preview bar (syncing live on KO ↔ EN switch).</li>
+            <li><b>680px Wide Popup, EAST-Priority Renderers &amp; Tight Dynamic Sizing (<code>DateMacroAutoCompletePopup</code>):</b> Expanded popup width to <code>680px</code> with generous horizontal padding, placed UTC+KST timestamps in <code>BorderLayout.EAST</code> so zero characters or operator borders clip, calculated exact tight section heights with <code>pack(true, true)</code> to eliminate empty whitespace, and unified Dark/Light toggle button highlight styles.</li>
+            <li><b>Hardened Snapshot &amp; Timezone Pagination Integrity (<code>QueryPaginationSnapshot</code> / <code>PaginationStateCalculator</code>):</b> Locks <code>snapshotInstant</code>, active timezone (<code>KST</code>/<code>UTC</code>), and query filters on fresh Find execution and reuses them across <code>Next</code>/<code>Prev</code> pagination, <code>Explain</code>, and <code>Copy Pipeline</code>; added <code>limit + 1</code> exact <code>hasNextPage</code> probing on normal Find and timezone+snapshot-isolated join cache signatures — verified by 28 JUnit 5 tests including 1→2→3→2→1 round-trip pagination.</li>
+        </ul>
         <h3>v0.3.4</h3>
         <ul>
             <li><b><code>#tomorrow</code> Macro, Literal-Safe JSON Parsing &amp; Multi-Field Schema Typing:</b> Added <code>#tomorrow</code> (<code>#tomorrow+1d</code>, <code>#tomorrow-9h</code>) to <code>DateMacroResolver</code>, preserved literal sentences containing <code>#</code> (e.g. <code>"memo": "이슈 #today 확인"</code>), and resolved multiple date fields with different BSON types (<code>Date</code> vs <code>String</code>) independently in a single JSON filter.</li>

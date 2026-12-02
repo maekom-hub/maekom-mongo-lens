@@ -1,6 +1,7 @@
 package com.maekom.mongolens.mongo
 
 import com.maekom.mongolens.config.MongoLensSettings
+import com.maekom.mongolens.i18n.I18n
 import org.bson.BsonDateTime
 import org.bson.BsonString
 import org.bson.BsonValue
@@ -41,8 +42,20 @@ object DateMacroResolver {
     data class MacroPreset(
         val token: String,
         val labelKo: String,
-        val labelEn: String
-    )
+        val labelEn: String,
+        val i18nKey: String = ""
+    ) {
+        fun displayLabel(lang: I18n.Lang = I18n.getLang()): String =
+            if (lang == I18n.Lang.EN) labelEn else labelKo
+
+        fun matchesFilter(query: String): Boolean {
+            val q = query.trim().removePrefix("#").lowercase()
+            if (q.isEmpty()) return true
+            return token.lowercase().contains(q) ||
+                labelKo.lowercase().contains(q) ||
+                labelEn.lowercase().contains(q)
+        }
+    }
 
     data class PreviewInfo(
         val timezone: MacroTimezone,
@@ -57,8 +70,12 @@ object DateMacroResolver {
         val labelEn: String,
         val keywords: List<String>,
         val startMacro: String,
-        val endMacro: String
+        val endMacro: String,
+        val i18nKey: String = ""
     ) {
+        fun displayLabel(lang: I18n.Lang = I18n.getLang()): String =
+            if (lang == I18n.Lang.EN) labelEn else labelKo
+
         fun matchesFilter(query: String): Boolean {
             val q = query.trim().removePrefix("#").lowercase()
             if (q.isEmpty()) return true
@@ -77,7 +94,8 @@ object DateMacroResolver {
             labelEn = "Today (Full Day)",
             keywords = listOf("오늘", "today", "하루"),
             startMacro = "#today",
-            endMacro = "#tomorrow"
+            endMacro = "#tomorrow",
+            i18nKey = "macro.range.today"
         ),
         RangePreset(
             id = "yesterday_range",
@@ -85,7 +103,8 @@ object DateMacroResolver {
             labelEn = "Yesterday (Full Day)",
             keywords = listOf("어제", "yesterday", "하루"),
             startMacro = "#yesterday",
-            endMacro = "#today"
+            endMacro = "#today",
+            i18nKey = "macro.range.yesterday"
         ),
         RangePreset(
             id = "last1h_range",
@@ -93,7 +112,8 @@ object DateMacroResolver {
             labelEn = "Last 1 Hour Range",
             keywords = listOf("1시간", "1h", "1hour", "최근"),
             startMacro = "#last1hour",
-            endMacro = "#now"
+            endMacro = "#now",
+            i18nKey = "macro.range.last1h"
         ),
         RangePreset(
             id = "last7d_range",
@@ -101,31 +121,41 @@ object DateMacroResolver {
             labelEn = "Last 7 Days Range",
             keywords = listOf("7일", "7d", "7days", "최근"),
             startMacro = "#last7days",
-            endMacro = "#now"
+            endMacro = "#now",
+            i18nKey = "macro.range.last7d"
         ),
         RangePreset(
             id = "thismonth_range",
             labelKo = "이번 달 전체",
-            labelEn = "This Month (Full)",
+            labelEn = "This Month to Now",
             keywords = listOf("이번달", "month", "thismonth", "달"),
             startMacro = "#thismonth",
-            endMacro = "#now"
+            endMacro = "#now",
+            i18nKey = "macro.range.thismonth"
         )
     )
 
     val PRESET_MACROS: List<MacroPreset> = listOf(
-        MacroPreset("#now", "현재 시각", "Current time"),
-        MacroPreset("#today", "오늘 00:00", "Today 00:00"),
-        MacroPreset("#tomorrow", "내일 00:00", "Tomorrow 00:00"),
-        MacroPreset("#yesterday", "어제 00:00", "Yesterday 00:00"),
-        MacroPreset("#last15m", "최근 15분", "Last 15 min"),
-        MacroPreset("#last1hour", "최근 1시간", "Last 1 hour"),
-        MacroPreset("#last24h", "최근 24시간", "Last 24 hours"),
-        MacroPreset("#last7days", "최근 7일", "Last 7 days"),
-        MacroPreset("#last30days", "최근 30일", "Last 30 days"),
-        MacroPreset("#thisweek", "이번 주 월요일 00:00", "This week (Mon 00:00)"),
-        MacroPreset("#thismonth", "이번 달 1일 00:00", "This month (1st 00:00)")
+        MacroPreset("#now", "현재 시각 (#now)", "Current Time (#now)", "macro.single.now"),
+        MacroPreset("#today", "오늘 자정 (#today)", "Today 00:00 (#today)", "macro.single.today"),
+        MacroPreset("#yesterday", "어제 자정 (#yesterday)", "Yesterday 00:00 (#yesterday)", "macro.single.yesterday"),
+        MacroPreset("#tomorrow", "내일 자정 (#tomorrow)", "Tomorrow 00:00 (#tomorrow)", "macro.single.tomorrow"),
+        MacroPreset("#last15m", "15분 전 (#last15m)", "Last 15 Mins (#last15m)", "macro.single.last15m"),
+        MacroPreset("#last1hour", "1시간 전 (#last1hour)", "Last 1 Hour (#last1hour)", "macro.single.last1hour"),
+        MacroPreset("#last24h", "24시간 전 (#last24h)", "Last 24 Hours (#last24h)", "macro.single.last24h"),
+        MacroPreset("#last7days", "7일 전 (#last7days)", "Last 7 Days (#last7days)", "macro.single.last7days"),
+        MacroPreset("#last30days", "30일 전 (#last30days)", "Last 30 Days (#last30days)", "macro.single.last30days"),
+        MacroPreset("#thisweek", "이번 주 월요일 (#thisweek)", "This Week Mon (#thisweek)", "macro.single.thisweek"),
+        MacroPreset("#thismonth", "이번 달 1일 (#thismonth)", "This Month 1st (#thismonth)", "macro.single.thismonth")
     )
+
+    fun operatorLabel(mongoOp: String, lang: I18n.Lang = I18n.getLang()): String = when (mongoOp) {
+        "\$gte" -> if (lang == I18n.Lang.EN) "After (>=)" else "이후 (>=)"
+        "\$lte" -> if (lang == I18n.Lang.EN) "Before (<=)" else "이전 (<=)"
+        "\$gt" -> if (lang == I18n.Lang.EN) "Greater (>)" else "초과 (>)"
+        "\$lt" -> if (lang == I18n.Lang.EN) "Less (<)" else "미만 (<)"
+        else -> mongoOp
+    }
 
     private const val UNIT_PATTERN = """(?:minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|wks?|w)"""
     private val FULL_MACRO_REGEX = Regex(
@@ -416,13 +446,16 @@ object DateMacroResolver {
 
     /**
      * Formats the 1-line inline preview bar shown ONLY when the input contains at least one valid date macro:
-     * - KST: `🕒 [KST 기준 ⇄] 2026-12-01 00:00:00 → DB 쿼리(UTC): 2026-11-30T15:00:00.000Z`
-     * - UTC: `🕒 [UTC 기준 ⇄] 2026-12-01T00:00:00.000Z | 한국 시간(KST): 2026-12-01 09:00:00`
+     * - KO KST: `🕒 [KST 기준 ⇄] 2026-12-01 00:00:00 → DB 쿼리(UTC): 2026-11-30T15:00:00.000Z`
+     * - KO UTC: `🕒 [UTC 기준 ⇄] 2026-12-01T00:00:00.000Z | 한국 시간(KST): 2026-12-01 09:00:00`
+     * - EN KST: `🕒 [KST Base ⇄] 2026-12-01 00:00:00 → DB Query(UTC): 2026-11-30T15:00:00.000Z`
+     * - EN UTC: `🕒 [UTC Base ⇄] 2026-12-01T00:00:00.000Z | Korea(KST): 2026-12-01 09:00:00`
      */
     fun buildPreviewInfo(
         text: String,
         timezone: MacroTimezone = currentTimezone(),
-        clock: Clock = Clock.systemUTC()
+        clock: Clock = Clock.systemUTC(),
+        lang: I18n.Lang = I18n.getLang()
     ): PreviewInfo? {
         val macros = findMacrosInText(text)
         if (macros.isEmpty()) return null
@@ -432,21 +465,24 @@ object DateMacroResolver {
         }
         if (resolvedPairs.isEmpty()) return null
 
+        val isEn = lang == I18n.Lang.EN
         val badgeText = when (timezone) {
-            MacroTimezone.KST -> "[KST 기준 ⇄]"
-            MacroTimezone.UTC -> "[UTC 기준 ⇄]"
+            MacroTimezone.KST -> if (isEn) "[KST Base ⇄]" else "[KST 기준 ⇄]"
+            MacroTimezone.UTC -> if (isEn) "[UTC Base ⇄]" else "[UTC 기준 ⇄]"
         }
 
         val detailText = if (resolvedPairs.size == 1) {
-            formatSinglePreviewDetail(resolvedPairs[0].second, timezone)
+            formatSinglePreviewDetail(resolvedPairs[0].second, timezone, isEn)
         } else {
             val first = resolvedPairs[0].second
             val last = resolvedPairs.last().second
+            val dbPrefix = "→ DB(UTC):"
+            val kstPrefix = if (isEn) "| Korea(KST):" else "| 한국(KST):"
             when (timezone) {
                 MacroTimezone.KST ->
-                    "${formatKstDisplay(first)} ~ ${formatKstDisplay(last)} → DB(UTC): ${formatUtcIso(first)} ~ ${formatUtcIso(last)}"
+                    "${formatKstDisplay(first)} ~ ${formatKstDisplay(last)} $dbPrefix ${formatUtcIso(first)} ~ ${formatUtcIso(last)}"
                 MacroTimezone.UTC ->
-                    "${formatUtcIso(first)} ~ ${formatUtcIso(last)} | 한국(KST): ${formatKstDisplay(first)} ~ ${formatKstDisplay(last)}"
+                    "${formatUtcIso(first)} ~ ${formatUtcIso(last)} $kstPrefix ${formatKstDisplay(first)} ~ ${formatKstDisplay(last)}"
             }
         }
 
@@ -459,10 +495,16 @@ object DateMacroResolver {
         )
     }
 
-    private fun formatSinglePreviewDetail(instant: Instant, timezone: MacroTimezone): String =
+    private fun formatSinglePreviewDetail(instant: Instant, timezone: MacroTimezone, isEn: Boolean): String =
         when (timezone) {
-            MacroTimezone.KST -> "${formatKstDisplay(instant)} → DB 쿼리(UTC): ${formatUtcIso(instant)}"
-            MacroTimezone.UTC -> "${formatUtcIso(instant)} | 한국 시간(KST): ${formatKstDisplay(instant)}"
+            MacroTimezone.KST -> {
+                val dbLabel = if (isEn) "→ DB Query(UTC):" else "→ DB 쿼리(UTC):"
+                "${formatKstDisplay(instant)} $dbLabel ${formatUtcIso(instant)}"
+            }
+            MacroTimezone.UTC -> {
+                val kstLabel = if (isEn) "| Korea(KST):" else "| 한국 시간(KST):"
+                "${formatUtcIso(instant)} $kstLabel ${formatKstDisplay(instant)}"
+            }
         }
 
     /**
@@ -474,7 +516,7 @@ object DateMacroResolver {
         timezone: MacroTimezone = currentTimezone()
     ): String = when (timezone) {
         MacroTimezone.KST -> "${formatKstDisplay(instant)} (KST)"
-        MacroTimezone.UTC -> "${formatUtcIso(instant)}  |  KST ${formatKstDisplay(instant)}"
+        MacroTimezone.UTC -> "${formatUtcIso(instant)} | KST ${formatKstDisplay(instant)}"
     }
 
     data class ContextInsertionResult(

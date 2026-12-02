@@ -683,7 +683,8 @@ data class JoinSpec(
         pageIndex: Int,
         pageSize: Int?,
         useDocumentDbHybrid: Boolean = false,
-        clock: java.time.Clock = java.time.Clock.systemUTC()
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): String {
         val effectiveSpec = if (pageSize != null && pageSize != limitOption) {
             copy(limitOption = pageSize)
@@ -694,6 +695,7 @@ data class JoinSpec(
             joinSpec = effectiveSpec,
             filterRaw = filterRaw,
             sortRaw = sortRaw,
+            timezone = timezone,
             clock = clock
         )
     }
@@ -849,8 +851,14 @@ data class JoinSpec(
         private val intRegex = Regex("^-?(?:0|[1-9]\\d*)$")
         private val decimalRegex = Regex("^-?(?:0|[1-9]\\d*)\\.\\d+$")
 
-        fun parseTypedValue(fieldName: String, raw: String, schemaType: String? = null): BsonValue {
-            DateMacroResolver.resolveToBsonValue(raw, schemaType)?.let { return it }
+        fun parseTypedValue(
+            fieldName: String,
+            raw: String,
+            schemaType: String? = null,
+            clock: java.time.Clock = java.time.Clock.systemUTC(),
+            timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
+        ): BsonValue {
+            DateMacroResolver.resolveToBsonValue(raw, schemaType, timezone = timezone, clock = clock)?.let { return it }
 
             val trimmed = raw.trim()
             if (trimmed.length >= 2 &&
@@ -876,13 +884,19 @@ data class JoinSpec(
             return BsonString(trimmed)
         }
 
-        fun parseInList(fieldName: String, raw: String, schemaType: String? = null): BsonArray {
+        fun parseInList(
+            fieldName: String,
+            raw: String,
+            schemaType: String? = null,
+            clock: java.time.Clock = java.time.Clock.systemUTC(),
+            timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
+        ): BsonArray {
             val parts = splitCommaRespectingQuotes(raw)
             val arr = BsonArray()
             for (part in parts) {
                 val trimmed = part.trim()
                 if (trimmed.isNotEmpty()) {
-                    arr.add(parseTypedValue(fieldName, trimmed, schemaType))
+                    arr.add(parseTypedValue(fieldName, trimmed, schemaType, clock, timezone))
                 }
             }
             return arr

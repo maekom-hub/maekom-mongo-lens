@@ -32,23 +32,56 @@ import javax.swing.JList
 import javax.swing.JPanel
 import javax.swing.ListCellRenderer
 import javax.swing.ListSelectionModel
+import javax.swing.ScrollPaneConstants
 
 /**
- * Non-focusable (`isFocusable = false`) compact inline popup with two clearly separated sections:
- * 1. `📅 원클릭 기간 범위` (`DateMacroResolver.RANGE_PRESETS`)
- * 2. `🕒 단일 시점 매크로` (`DateMacroResolver.PRESET_MACROS`) with `[ >= | <= | > | < ]` operator chips
- *    (operator chips apply ONLY to single-point macros, never to range presets).
+ * Non-focusable (`isFocusable = false`) compact inline popup with:
+ * - Fixed minimum & preferred width `680px` (`JBUI.scale(680)`) + `JBUI.Borders.empty(10, 16)` padding
+ *   so UTC+KST timestamps and operator buttons (`이후 (>=)` ~ `미만 (<)` / `After (>=)` ~ `Less (<)`) NEVER clip.
+ * - Full runtime KO/EN I18n via `I18n` (`MongoLensI18n`) across title, section headers, operator toggles,
+ *   5 range presets, and 11 single-point macros with bilingual keyword filtering.
+ * - Tight dynamic row sizing + `popup.pack(true, true)` eliminating empty whitespace between sections.
+ * - Unified Darcula / New UI Dark & Light theme toggle highlight styling.
  */
 class DateMacroAutoCompletePopup(
     private val onSelectRange: (DateMacroResolver.RangePreset) -> Unit,
     private val onSelectSingle: (operator: String?, token: String) -> Unit
 ) {
+    companion object {
+        val POPUP_WIDTH_PX: Int get() = JBUI.scale(680)
+        private val ROW_HEIGHT_PX: Int get() = JBUI.scale(26)
+        private val MAX_SCROLL_HEIGHT_PX: Int get() = JBUI.scale(430)
+    }
+
     private var popup: JBPopup? = null
     private var selectedOperator: String? = "\$gte"
+
+    private val titleLabel = JBLabel(
+        I18n.t("macro.popup.title"),
+        DateMacroUiHelper.createClockIcon(hovered = true),
+        JBLabel.LEFT
+    ).apply {
+        isFocusable = false
+        font = font.deriveFont(Font.BOLD, (font.size2D + 0.5f).coerceAtLeast(12f))
+    }
+
+    private val rangeSectionHeaderLabel = JBLabel(I18n.t("macro.popup.rangeSection")).apply {
+        isFocusable = false
+        font = font.deriveFont(Font.BOLD, (font.size2D - 0.5f).coerceAtLeast(11f))
+        foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
+        border = JBUI.Borders.empty(2, 2, 4, 2)
+    }
+
+    private val singleSectionHeaderLabel = JBLabel(I18n.t("macro.popup.singleSection")).apply {
+        isFocusable = false
+        font = font.deriveFont(Font.BOLD, (font.size2D - 0.5f).coerceAtLeast(11f))
+        foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
+    }
 
     private val rangeListModel = DefaultListModel<DateMacroResolver.RangePreset>()
     private val rangeList = JBList(rangeListModel).apply {
         isFocusable = false
+        fixedCellHeight = ROW_HEIGHT_PX
         selectionMode = ListSelectionModel.SINGLE_SELECTION
         cellRenderer = RangePresetCellRenderer()
         addMouseListener(object : MouseAdapter() {
@@ -66,6 +99,7 @@ class DateMacroAutoCompletePopup(
     private val singleListModel = DefaultListModel<DateMacroResolver.MacroPreset>()
     private val singleList = JBList(singleListModel).apply {
         isFocusable = false
+        fixedCellHeight = ROW_HEIGHT_PX
         selectionMode = ListSelectionModel.SINGLE_SELECTION
         cellRenderer = SingleMacroCellRenderer()
         addMouseListener(object : MouseAdapter() {
@@ -88,7 +122,7 @@ class DateMacroAutoCompletePopup(
     private fun createTzToggleButton(label: String, tz: DateMacroResolver.MacroTimezone): JButton =
         JButton(label).apply {
             isFocusable = false
-            margin = JBUI.insets(2, 8)
+            isFocusPainted = false
             font = font.deriveFont(Font.BOLD, (font.size2D - 1.0f).coerceAtLeast(10.5f))
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             addActionListener {
@@ -97,11 +131,11 @@ class DateMacroAutoCompletePopup(
             }
         }
 
-    private fun createOperatorChip(label: String, mongoOp: String): JButton =
-        JButton(label).apply {
+    private fun createOperatorChip(mongoOp: String): JButton =
+        JButton(DateMacroResolver.operatorLabel(mongoOp)).apply {
             isFocusable = false
-            margin = JBUI.insets(1, 6)
-            font = font.deriveFont(Font.BOLD, (font.size2D - 1.5f).coerceAtLeast(10f))
+            isFocusPainted = false
+            font = font.deriveFont(Font.BOLD, (font.size2D - 1.0f).coerceAtLeast(10.5f))
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             addActionListener {
                 selectedOperator = if (selectedOperator == mongoOp) null else mongoOp
@@ -109,92 +143,87 @@ class DateMacroAutoCompletePopup(
             }
         }.also { opButtons[mongoOp] = it }
 
-    private val rangeSectionPanel = JPanel(BorderLayout(0, 2)).apply {
+    private val rangeSectionPanel = JPanel(BorderLayout(0, 0)).apply {
         isOpaque = false
         isFocusable = false
-        val secHeader = JBLabel("📅 원클릭 기간 범위").apply {
-            isFocusable = false
-            font = font.deriveFont(Font.BOLD, (font.size2D - 0.5f).coerceAtLeast(10.5f))
-            foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
-            border = JBUI.Borders.empty(2, 4, 2, 4)
-        }
-        add(secHeader, BorderLayout.NORTH)
+        alignmentX = Component.LEFT_ALIGNMENT
+        border = JBUI.Borders.emptyBottom(6)
+        add(rangeSectionHeaderLabel, BorderLayout.NORTH)
         add(rangeList, BorderLayout.CENTER)
     }
 
     private val singleSectionPanel = JPanel(BorderLayout(0, 2)).apply {
         isOpaque = false
         isFocusable = false
-        val secHeader = JPanel(BorderLayout(6, 0)).apply {
+        alignmentX = Component.LEFT_ALIGNMENT
+        val secHeader = JPanel(BorderLayout(8, 0)).apply {
             isOpaque = false
             isFocusable = false
-            border = JBUI.Borders.empty(4, 4, 2, 4)
-            val lbl = JBLabel("🕒 단일 시점 매크로").apply {
-                isFocusable = false
-                font = font.deriveFont(Font.BOLD, (font.size2D - 0.5f).coerceAtLeast(10.5f))
-                foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
-            }
-            val opBar = JPanel(FlowLayout(FlowLayout.RIGHT, 2, 0)).apply {
+            border = JBUI.Borders.empty(4, 2, 4, 2)
+            val opBar = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
                 isOpaque = false
                 isFocusable = false
-                add(createOperatorChip(">=", "\$gte"))
-                add(createOperatorChip("<=", "\$lte"))
-                add(createOperatorChip(">", "\$gt"))
-                add(createOperatorChip("<", "\$lt"))
+                add(createOperatorChip("\$gte"))
+                add(createOperatorChip("\$lte"))
+                add(createOperatorChip("\$gt"))
+                add(createOperatorChip("\$lt"))
             }
-            add(lbl, BorderLayout.WEST)
+            add(singleSectionHeaderLabel, BorderLayout.WEST)
             add(opBar, BorderLayout.EAST)
         }
         add(secHeader, BorderLayout.NORTH)
         add(singleList, BorderLayout.CENTER)
     }
 
-    private val contentPanel = JPanel(BorderLayout(0, 4)).apply {
+    private val sectionsStack = JPanel().apply {
+        layout = BoxLayout(this, BoxLayout.Y_AXIS)
+        isOpaque = false
         isFocusable = false
-        border = JBUI.Borders.empty(6)
-        val header = JPanel(BorderLayout(8, 0)).apply {
+        add(rangeSectionPanel)
+        add(singleSectionPanel)
+    }
+
+    private val scrollPane = JBScrollPane(
+        sectionsStack,
+        ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+        ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+    ).apply {
+        isFocusable = false
+        border = JBUI.Borders.empty()
+        viewport.isOpaque = false
+        isOpaque = false
+    }
+
+    private val contentPanel = JPanel(BorderLayout(0, 6)).apply {
+        isFocusable = false
+        border = JBUI.Borders.empty(10, 16)
+        val header = JPanel(BorderLayout(10, 0)).apply {
             isOpaque = false
             isFocusable = false
-            val titleLbl = JBLabel(
-                I18n.t("macro.popup.title"),
-                DateMacroUiHelper.createClockIcon(hovered = true),
-                JBLabel.LEFT
-            ).apply {
-                isFocusable = false
-                font = font.deriveFont(Font.BOLD, (font.size2D - 0.5f).coerceAtLeast(11f))
-            }
-            val toggles = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
+            val toggles = JPanel(FlowLayout(FlowLayout.RIGHT, 6, 0)).apply {
                 isOpaque = false
                 isFocusable = false
                 add(kstToggleBtn)
                 add(utcToggleBtn)
             }
-            add(titleLbl, BorderLayout.WEST)
+            add(titleLabel, BorderLayout.WEST)
             add(toggles, BorderLayout.EAST)
             border = BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, JBColor.border()),
-                JBUI.Borders.emptyBottom(4)
+                JBUI.Borders.emptyBottom(6)
             )
         }
-        val sectionsStack = JPanel().apply {
-            layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            isOpaque = false
-            isFocusable = false
-            add(rangeSectionPanel)
-            add(singleSectionPanel)
-        }
-        val scroll = JBScrollPane(sectionsStack).apply {
-            isFocusable = false
-            border = JBUI.Borders.empty()
-            preferredSize = Dimension(JBUI.scale(430), JBUI.scale(310))
-        }
         add(header, BorderLayout.NORTH)
-        add(scroll, BorderLayout.CENTER)
+        add(scrollPane, BorderLayout.CENTER)
     }
 
+    /**
+     * EAST-priority renderer: right-side range tokens sit in `BorderLayout.EAST` so they never truncate,
+     * while the localized preset label fills `BorderLayout.CENTER`.
+     */
     private class RangePresetCellRenderer : ListCellRenderer<DateMacroResolver.RangePreset> {
-        private val rowPanel = JPanel(BorderLayout(10, 0)).apply {
-            border = JBUI.Borders.empty(3, 6)
+        private val rowPanel = JPanel(BorderLayout(12, 0)).apply {
+            border = JBUI.Borders.empty(3, 8)
         }
         private val titleLabel = JBLabel().apply {
             font = font.deriveFont(Font.BOLD)
@@ -204,7 +233,7 @@ class DateMacroAutoCompletePopup(
         }
 
         init {
-            rowPanel.add(titleLabel, BorderLayout.WEST)
+            rowPanel.add(titleLabel, BorderLayout.CENTER)
             rowPanel.add(rangeLabel, BorderLayout.EAST)
         }
 
@@ -216,7 +245,7 @@ class DateMacroAutoCompletePopup(
             cellHasFocus: Boolean
         ): Component {
             if (value == null) return rowPanel
-            titleLabel.text = value.labelKo
+            titleLabel.text = value.displayLabel()
             rangeLabel.text = "${value.startMacro} ~ ${value.endMacro}"
             if (isSelected) {
                 rowPanel.background = list.selectionBackground
@@ -231,11 +260,15 @@ class DateMacroAutoCompletePopup(
         }
     }
 
+    /**
+     * EAST-priority renderer: full UTC + KST timestamp sits in `BorderLayout.EAST` (guaranteed zero clipping),
+     * while localized single-point description (`오늘 자정 (#today)` / `Today 00:00 (#today)`) fills `CENTER`.
+     */
     private class SingleMacroCellRenderer : ListCellRenderer<DateMacroResolver.MacroPreset> {
-        private val rowPanel = JPanel(BorderLayout(10, 0)).apply {
-            border = JBUI.Borders.empty(3, 6)
+        private val rowPanel = JPanel(BorderLayout(12, 0)).apply {
+            border = JBUI.Borders.empty(3, 8)
         }
-        private val tokenLabel = JBLabel().apply {
+        private val labelField = JBLabel().apply {
             font = font.deriveFont(Font.BOLD)
         }
         private val timeLabel = JBLabel().apply {
@@ -243,7 +276,7 @@ class DateMacroAutoCompletePopup(
         }
 
         init {
-            rowPanel.add(tokenLabel, BorderLayout.WEST)
+            rowPanel.add(labelField, BorderLayout.CENTER)
             rowPanel.add(timeLabel, BorderLayout.EAST)
         }
 
@@ -259,16 +292,16 @@ class DateMacroAutoCompletePopup(
             val instant = DateMacroResolver.resolveInstant(value.token, tz, Clock.systemUTC())
             val timeText = if (instant != null) DateMacroResolver.formatPopupTimestamp(instant, tz) else ""
 
-            tokenLabel.text = value.token
+            labelField.text = value.displayLabel()
             timeLabel.text = timeText
 
             if (isSelected) {
                 rowPanel.background = list.selectionBackground
-                tokenLabel.foreground = list.selectionForeground
+                labelField.foreground = list.selectionForeground
                 timeLabel.foreground = list.selectionForeground
             } else {
                 rowPanel.background = list.background
-                tokenLabel.foreground = UiHelpers.COLOR_BLUE_FG
+                labelField.foreground = UiHelpers.COLOR_BLUE_FG
                 timeLabel.foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
             }
             return rowPanel
@@ -285,15 +318,7 @@ class DateMacroAutoCompletePopup(
     fun showOrUpdate(anchor: JComponent, point: Point? = null, filterPrefix: String = "#") {
         val cleanQuery = filterPrefix.trim().removePrefix("#").lowercase()
         val matchedRanges = DateMacroResolver.RANGE_PRESETS.filter { it.matchesFilter(cleanQuery) }
-        val matchedSingles = if (cleanQuery.isEmpty()) {
-            DateMacroResolver.PRESET_MACROS
-        } else {
-            DateMacroResolver.PRESET_MACROS.filter {
-                it.token.lowercase().contains(cleanQuery) ||
-                    it.labelKo.lowercase().contains(cleanQuery) ||
-                    it.labelEn.lowercase().contains(cleanQuery)
-            }
-        }
+        val matchedSingles = DateMacroResolver.PRESET_MACROS.filter { it.matchesFilter(cleanQuery) }
 
         if (matchedRanges.isEmpty() && matchedSingles.isEmpty()) {
             dismiss()
@@ -302,13 +327,17 @@ class DateMacroAutoCompletePopup(
 
         rangeListModel.clear()
         matchedRanges.forEach { rangeListModel.addElement(it) }
+        rangeList.visibleRowCount = matchedRanges.size.coerceAtLeast(1)
         rangeSectionPanel.isVisible = matchedRanges.isNotEmpty()
 
         singleListModel.clear()
         matchedSingles.forEach { singleListModel.addElement(it) }
+        singleList.visibleRowCount = matchedSingles.size.coerceAtLeast(1)
         singleSectionPanel.isVisible = matchedSingles.isNotEmpty()
 
+        refreshI18nTexts()
         refreshVisualState()
+        updateTightPopupDimensions(matchedRanges.size, matchedSingles.size)
 
         val existing = popup
         if (existing != null && !existing.isDisposed && existing.isVisible) {
@@ -337,6 +366,48 @@ class DateMacroAutoCompletePopup(
         popup = created
         val showPoint = point ?: Point(0, anchor.height + JBUI.scale(2))
         created.show(RelativePoint(anchor, showPoint))
+        created.pack(true, true)
+    }
+
+    private fun refreshI18nTexts() {
+        titleLabel.text = I18n.t("macro.popup.title")
+        rangeSectionHeaderLabel.text = I18n.t("macro.popup.rangeSection")
+        singleSectionHeaderLabel.text = I18n.t("macro.popup.singleSection")
+        for ((op, btn) in opButtons) {
+            btn.text = DateMacroResolver.operatorLabel(op)
+        }
+    }
+
+    private fun updateTightPopupDimensions(rangeCount: Int, singleCount: Int) {
+        val innerWidth = POPUP_WIDTH_PX - JBUI.scale(32)
+        val rangeListHeight = if (rangeCount > 0) rangeCount * ROW_HEIGHT_PX else 0
+        val singleListHeight = if (singleCount > 0) singleCount * ROW_HEIGHT_PX else 0
+
+        if (rangeCount > 0) {
+            rangeList.preferredSize = Dimension(innerWidth, rangeListHeight)
+            rangeList.maximumSize = Dimension(Int.MAX_VALUE, rangeListHeight)
+            rangeSectionPanel.preferredSize = Dimension(innerWidth, rangeListHeight + JBUI.scale(28))
+            rangeSectionPanel.maximumSize = Dimension(Int.MAX_VALUE, rangeListHeight + JBUI.scale(28))
+        }
+        if (singleCount > 0) {
+            singleList.preferredSize = Dimension(innerWidth, singleListHeight)
+            singleList.maximumSize = Dimension(Int.MAX_VALUE, singleListHeight)
+            singleSectionPanel.preferredSize = Dimension(innerWidth, singleListHeight + JBUI.scale(34))
+            singleSectionPanel.maximumSize = Dimension(Int.MAX_VALUE, singleListHeight + JBUI.scale(34))
+        }
+
+        val totalSectionsHeight =
+            (if (rangeCount > 0) rangeListHeight + JBUI.scale(28) else 0) +
+                (if (singleCount > 0) singleListHeight + JBUI.scale(34) else 0) +
+                JBUI.scale(4)
+        val scrollHeight = totalSectionsHeight.coerceIn(JBUI.scale(60), MAX_SCROLL_HEIGHT_PX)
+
+        scrollPane.preferredSize = Dimension(innerWidth, scrollHeight)
+        scrollPane.minimumSize = Dimension(innerWidth, scrollHeight)
+        contentPanel.minimumSize = Dimension(POPUP_WIDTH_PX, scrollHeight + JBUI.scale(62))
+        contentPanel.preferredSize = Dimension(POPUP_WIDTH_PX, scrollHeight + JBUI.scale(62))
+        contentPanel.revalidate()
+        contentPanel.repaint()
     }
 
     private fun refreshVisualState() {
@@ -354,15 +425,28 @@ class DateMacroAutoCompletePopup(
         }
     }
 
+    /**
+     * Unified theme-aware toggle highlight for both Dark (Darcula / New UI Dark) and Light themes.
+     */
     private fun styleToggleButton(btn: JButton, selected: Boolean) {
         if (selected) {
+            btn.isOpaque = true
+            btn.isContentAreaFilled = true
             btn.background = UiHelpers.COLOR_BLUE_BG
             btn.foreground = UiHelpers.COLOR_BLUE_FG
-            btn.isOpaque = true
+            btn.border = BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(JBUI.CurrentTheme.Focus.focusColor(), 1, true),
+                JBUI.Borders.empty(2, 8)
+            )
         } else {
+            btn.isOpaque = false
+            btn.isContentAreaFilled = false
             btn.background = JBUI.CurrentTheme.Popup.BACKGROUND
             btn.foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
-            btn.isOpaque = false
+            btn.border = BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(JBColor.border(), 1, true),
+                JBUI.Borders.empty(2, 8)
+            )
         }
     }
 }

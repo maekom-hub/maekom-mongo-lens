@@ -88,7 +88,10 @@ class FindQueryPanel(
     private var suppressLimitComboEvents = false
 
     @Volatile
-    private var lastQuerySnapshotInstant: java.time.Instant = java.time.Instant.now()
+    private var activePaginationSnapshot: com.maekom.mongolens.mongo.QueryPaginationSnapshot? = null
+
+    @Volatile
+    private var lastPageHasNext: Boolean = false
 
     // Per-tab isolated runId token, cursor, futures, and watchdog timer (NEVER uses admin killOp)
     private val runTracker = QueryRunTracker()
@@ -262,20 +265,23 @@ class FindQueryPanel(
         onPrevPage = {
             if (isJoinTab) {
                 if (currentJoinPageSize() != null && joinCurrentPage > 0) {
-                    joinCurrentPage = (joinCurrentPage - 1).coerceAtLeast(0)
+                    joinCurrentPage = com.maekom.mongolens.mongo.PaginationStateCalculator.prevPageIndex(joinCurrentPage)
                     executeFind(resetJoinPage = false, preserveSnapshot = true)
                 }
             } else {
                 val lim = currentLimit()
                 val prevSkip = (currentSkip() - lim).coerceAtLeast(0)
-                skipSpinner.value = prevSkip
-                executeFind(preserveSnapshot = true)
+                if (prevSkip != currentSkip()) {
+                    skipSpinner.value = prevSkip
+                    executeFind(preserveSnapshot = true)
+                }
             }
         },
         onNextPage = {
+            if (!lastPageHasNext) return@ResultViewerPanel
             if (isJoinTab) {
                 if (currentJoinPageSize() != null) {
-                    joinCurrentPage += 1
+                    joinCurrentPage = com.maekom.mongolens.mongo.PaginationStateCalculator.nextPageIndex(joinCurrentPage, lastPageHasNext)
                     executeFind(resetJoinPage = false, preserveSnapshot = true)
                 }
             } else {
@@ -865,13 +871,15 @@ class FindQueryPanel(
             )
             return
         }
+        val snap = activePaginationSnapshot
         val jsonArray = spec.formatPipelineJsonArray(
-            filterRaw = filterEditor.safeText(),
-            sortRaw = sortEditor.safeText(),
+            filterRaw = snap?.filterRaw ?: filterEditor.safeText(),
+            sortRaw = snap?.sortRaw ?: sortEditor.safeText(),
             pageIndex = joinCurrentPage,
             pageSize = currentJoinPageSize(),
             useDocumentDbHybrid = connectionManager.isDocumentDbHybridRequired(profile),
-            clock = java.time.Clock.fixed(lastQuerySnapshotInstant, java.time.ZoneOffset.UTC)
+            clock = snap?.clock() ?: java.time.Clock.systemUTC(),
+            timezone = snap?.timezone ?: com.maekom.mongolens.mongo.DateMacroResolver.currentTimezone()
         )
         UiHelpers.copyToClipboard(jsonArray)
         UiHelpers.notify(project, I18n.t("join.tab.pipelineCopied"))
@@ -962,10 +970,6 @@ class FindQueryPanel(
     ) {
         if (isDisposedFlag.get() || project.isDisposed) return
         if (ignoreIfRunning && runTracker.isQueryRunning) return
-        if (!preserveSnapshot) {
-            lastQuerySnapshotInstant = java.time.Instant.now()
-        }
-        val snapshotClock = java.time.Clock.fixed(lastQuerySnapshotInstant, java.time.ZoneOffset.UTC)
 
         // Cancel any previous run cleanly before advancing runId token
         activeWatchdogFuture.getAndSet(null)?.cancel(false)
@@ -982,7 +986,7 @@ class FindQueryPanel(
         sortEditor.dismissPopup()
         projectEditor.dismissPopup()
 
-        val schemaFieldTypesSnapshot: Map<String, String> = fieldTypesSupplier().mapValues { (_, t) ->
+        val liveFieldTypes: Map<String, String> = fieldTypesSupplier().mapValues { (_, t) ->
             when (t) {
                 SmartInValueType.STRING -> "String"
                 SmartInValueType.OBJECT_ID -> "ObjectId"
@@ -991,10 +995,26 @@ class FindQueryPanel(
             }
         }
 
-        // Blank input safely falls back to "{}" — placeholder text is NEVER sent as a query
-        val filterRaw = filterEditor.safeText().ifEmpty { "{}" }
-        val projRaw = projectEditor.safeText().ifEmpty { "{}" }
-        val sortRaw = sortEditor.safeText().ifEmpty { "{}" }
+        // Lock snapshot (instant, timezone, filter/proj/sort, schema types) on fresh Find;
+        // reuse identically on Prev/Next pagination even if user toggles KST<->UTC mid-paging!
+        val snapshot = if (preserveSnapshot && activePaginationSnapshot != null) {
+            activePaginationSnapshot!!
+        } else {
+            com.maekom.mongolens.mongo.QueryPaginationSnapshot(
+                snapshotInstant = java.time.Instant.now(),
+                timezone = com.maekom.mongolens.mongo.DateMacroResolver.currentTimezone(),
+                filterRaw = filterEditor.safeText().ifEmpty { "{}" },
+                projectionRaw = projectEditor.safeText().ifEmpty { "{}" },
+                sortRaw = sortEditor.safeText().ifEmpty { "{}" },
+                schemaFieldTypes = liveFieldTypes
+            ).also { activePaginationSnapshot = it }
+        }
+        val snapshotClock = snapshot.clock()
+        val snapshotTimezone = snapshot.timezone
+        val schemaFieldTypesSnapshot = snapshot.schemaFieldTypes
+        val filterRaw = snapshot.filterRaw
+        val projRaw = snapshot.projectionRaw
+        val sortRaw = snapshot.sortRaw
         val joinSpecSnapshot = activeJoinSpec
         if (joinSpecSnapshot != null && resetJoinPage) {
             joinCurrentPage = 0
@@ -1049,7 +1069,8 @@ class FindQueryPanel(
                         pageSize = joinPageSizeSnapshot,
                         forceRefresh = forceMetaRefresh || resetJoinPage,
                         executionControl = executionControl,
-                        clock = snapshotClock
+                        clock = snapshotClock,
+                        timezone = snapshotTimezone
                     )
                 } else {
                     connectionManager.executeFindPrimary(
@@ -1063,7 +1084,8 @@ class FindQueryPanel(
                         limit = limit,
                         executionControl = executionControl,
                         fieldTypes = schemaFieldTypesSnapshot,
-                        clock = snapshotClock
+                        clock = snapshotClock,
+                        timezone = snapshotTimezone
                     )
                 }
 
@@ -1109,6 +1131,7 @@ class FindQueryPanel(
                 ApplicationManager.getApplication().invokeLater {
                     if (isDisposedFlag.get() || project.isDisposed || runTracker.isCancelledFor(myRunId)) return@invokeLater
                     hasCompletedInitialLoad.set(true)
+                    lastPageHasNext = result.hasNextPage ?: (result.documents.size >= displayLimit)
                     if (result.sampledFields.isNotEmpty()) {
                         onFieldsDiscovered(result.sampledFields, result.sampledFieldTypes)
                     }
@@ -1147,7 +1170,8 @@ class FindQueryPanel(
                                 pageIndex = joinPageSnapshot,
                                 pageSize = joinPageSizeSnapshot,
                                 forceRefresh = forceMetaRefresh,
-                                clock = snapshotClock
+                                clock = snapshotClock,
+                                timezone = snapshotTimezone
                             )
                         } else {
                             connectionManager.fetchFindTrailingMetadata(
@@ -1161,7 +1185,8 @@ class FindQueryPanel(
                                 limit = limit,
                                 forceRefresh = forceMetaRefresh,
                                 fieldTypes = schemaFieldTypesSnapshot,
-                                clock = snapshotClock
+                                clock = snapshotClock,
+                                timezone = snapshotTimezone
                             )
                         }
                     }.getOrNull() ?: return@submit

@@ -1,6 +1,6 @@
 # Maekom Mongo Lens
 
-[![Version](https://img.shields.io/badge/version-v0.3.4-blue.svg)](https://github.com/maekom-hub/maekom-mongo-lens/releases)
+[![Version](https://img.shields.io/badge/version-v0.3.5-blue.svg)](https://github.com/maekom-hub/maekom-mongo-lens/releases)
 [![IntelliJ IDEA](https://img.shields.io/badge/IntelliJ%20IDEA-2024.2%2B-purple.svg)](https://www.jetbrains.com/idea/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](./LICENSE)
 
@@ -20,7 +20,7 @@
 
 | Item | Specification |
 | :--- | :--- |
-| **Version** | `0.3.4` |
+| **Version** | `0.3.5` |
 | **IntelliJ IDEA** | `2024.2+` (Community / Ultimate — matches `sinceBuild = "242"`) |
 | **Java Runtime (JBR)** | Minimum `JDK 17` / Recommended `JDK 21` |
 | **Database Support** | `MongoDB 4.4 ~ 8.0` (Standalone, Replica Set, Atlas `mongodb+srv`) & `AWS DocumentDB 3.6 / 4.0 / 5.0` |
@@ -49,7 +49,7 @@
 
 ### Installation
 
-1. Download **`maekom-mongo-lens-0.3.4.zip`** from [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases).
+1. Download **`maekom-mongo-lens-0.3.5.zip`** from [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases).
 2. In IntelliJ IDEA (`2024.2+`), go to **`Settings / Preferences` → `Plugins` → ⚙️ (Gear Icon) → `Install Plugin from Disk...`**.
 3. Select the downloaded `.zip` archive and restart the IDE.
 4. Open the **`Maekom Mongo Lens`** tool window at the bottom of the IDE.
@@ -69,6 +69,12 @@
    - Use **`↑`/`↓`** and **`Enter`/`Tab`** autocomplete in `Filter`/`Sort`/`Project`, `Ctrl`/`Shift` multi-select right-click for dynamic Quick Filters, or right-click a key → **`Join with Another Collection...`** for single/composite-key joins.
 
 ---
+
+### Changelog (`v0.3.5`)
+
+- **Full Runtime KO/EN I18n for Date Macros & Live Preview (`MongoLensI18n`)**: Dynamically localizes popup title, section headers, operator toggles (`이후 (>=)`–`미만 (<)` / `After (>=)`–`Less (<)`), all 5 one-click range presets, all 11 single-point macro labels with bilingual keyword matching, and live KO ↔ EN preview bar syncing (`[KST Base ⇄]` / `[UTC Base ⇄]`).
+- **680px Wide Popup, EAST-Priority Renderers & Zero-Whitespace Packing (`DateMacroAutoCompletePopup`)**: Fixed popup width at `680px` (`JBUI.scale(680)`) with `JBUI.Borders.empty(10, 16)` padding, placed full UTC+KST timestamps in `BorderLayout.EAST` to prevent any clipping, dynamically packed section heights with `pack(true, true)`, and unified Darcula / New UI Dark & Light toggle styles.
+- **Hardened Snapshot & Timezone Pagination Integrity (`QueryPaginationSnapshot` / `PaginationStateCalculator`)**: Locks `snapshotInstant`, active timezone (`KST`/`UTC`), and query filter/sort/projection on fresh Find so `Next`/`Prev` round-trip pagination (`1→2→3→2→1`), `Explain`, and `Copy Pipeline` never drift or duplicate even if `[KST ⇄ UTC]` is toggled mid-paging; added `limit + 1` exact `hasNextPage` probing for normal Find and timezone/snapshot-isolated join cache keys — verified by 28 JUnit 5 tests.
 
 ### Changelog (`v0.3.4`)
 
@@ -110,7 +116,7 @@
 ./gradlew buildPlugin --no-daemon
 ```
 
-Generated archive: `build/distributions/maekom-mongo-lens-0.3.4.zip`
+Generated archive: `build/distributions/maekom-mongo-lens-0.3.5.zip`
 
 ---
 
@@ -128,7 +134,7 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.4.zip`
 
 | 항목 | 사양 |
 | :--- | :--- |
-| **Version** | `0.3.4` |
+| **Version** | `0.3.5` |
 | **IntelliJ IDEA** | `2024.2+` (Community / Ultimate — `build.gradle.kts` `sinceBuild = "242"` 기준) |
 | **Java Runtime (JBR)** | 최소 `JDK 17` / 권장 `JDK 21` |
 | **Database Support** | `MongoDB 4.4 ~ 8.0` (Standalone, Replica Set, Atlas `mongodb+srv`) & `AWS DocumentDB 3.6 / 4.0 / 5.0` |
@@ -157,7 +163,7 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.4.zip`
 
 ### 설치 방법
 
-1. [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases)에서 **`maekom-mongo-lens-0.3.4.zip`** 파일을 다운로드합니다.
+1. [GitHub Releases](https://github.com/maekom-hub/maekom-mongo-lens/releases)에서 **`maekom-mongo-lens-0.3.5.zip`** 파일을 다운로드합니다.
 2. IntelliJ IDEA (`2024.2+`)에서 **`Settings / Preferences` → `Plugins` → ⚙️(기어 아이콘) → `Install Plugin from Disk...`** 를 선택합니다.
 3. 다운로드한 `.zip` 파일을 선택하고 IDE를 재시작합니다.
 4. 하단 ToolWindow에서 **`Maekom Mongo Lens`** 탭을 엽니다.
@@ -177,6 +183,12 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.4.zip`
    - `Filter`/`Sort`/`Project`에서 **`↑`/`↓`**·**`Enter`/`Tab`** 자동완성, `Ctrl`/`Shift` 다중 선택 우클릭 빠른 필터, 기준 필드 우클릭 → **`다른 컬렉션과 조인해서 보기...`** 로 단일/복합키 조인을 실행합니다.
 
 ---
+
+### 릴리즈 노트 (`v0.3.5` Changelog)
+
+- **날짜 매크로 팝업·프리뷰 바 한/영 런타임 I18n 완벽 연동 (`MongoLensI18n`)**: 팝업 타이틀, 섹션 헤더, 비교 연산자 토글(`이후 (>=)`~`미만 (<)` / `After (>=)`~`Less (<)`), 5종 기간 범위 프리셋, 11종 단일 시점 매크로 라벨(한글·영문·`#토큰` 양언어 검색) 및 하단 22px 프리뷰 바(`[KST 기준 ⇄]`/`[KST Base ⇄]`)가 언어 전환 즉시 동기화됩니다.
+- **680px 팝업 확장, `EAST` 우선 셀 렌더러 & 공백 제거 (`DateMacroAutoCompletePopup`)**: 팝업 너비를 `680px`(`JBUI.Borders.empty(10, 16)`)로 확장하고 실시간 UTC+KST 시각을 `BorderLayout.EAST`에 배치해 잘림을 원천 차단했으며, 필터링 결과 개수에 맞춘 타이트 높이 계산 + `pack(true, true)`로 중간 빈 공백을 제거하고 다크/라이트 토글 하이라이트 스타일을 통일했습니다.
+- **일반/조인 조회 페이지네이션(`다음` / `이전`) 스냅샷·타임존 무결성 보강 (`QueryPaginationSnapshot` / `PaginationStateCalculator`)**: 최초 `조회` 시 `snapshotInstant`, 타임존(`KST`/`UTC`), 필터 조건을 불변 스냅샷으로 고정해 페이지 이동 중 `[KST ⇄ UTC]`를 전환하거나 시간이 흘러도 `1→2→3→2→1` 왕복 조회 시 누락·중복·경계 오류 없이 동작하며, 일반 조회 `limit + 1` 프로브 기반 `hasNextPage` 판별 및 조인 캐시 시그니처 격리를 추가했습니다(총 28개 JUnit 5 테스트 통과).
 
 ### 릴리즈 노트 (`v0.3.4` Changelog)
 
@@ -218,7 +230,7 @@ Generated archive: `build/distributions/maekom-mongo-lens-0.3.4.zip`
 ./gradlew buildPlugin --no-daemon
 ```
 
-빌드 산출물: `build/distributions/maekom-mongo-lens-0.3.4.zip`
+빌드 산출물: `build/distributions/maekom-mongo-lens-0.3.5.zip`
 
 ---
 

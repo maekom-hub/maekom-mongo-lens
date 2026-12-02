@@ -129,7 +129,8 @@ object BidirectionalPreFilterJoinEngine {
     fun buildSchemaAwareConditionClause(
         cond: JoinCondition,
         fieldTypes: Map<String, String>,
-        clock: java.time.Clock = java.time.Clock.systemUTC()
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): BsonDocument? {
         val cleanField = CompassPipelineSerializer.stripUiCollectionPrefix(cond.field)
         if (cleanField.isEmpty()) return null
@@ -137,7 +138,7 @@ object BidirectionalPreFilterJoinEngine {
 
         val schemaType = fieldTypes[cleanField] ?: fieldTypes[cleanField.substringAfterLast('.')]
         fun typed(raw: String): BsonValue =
-            toBsonValue(CompassPipelineSerializer.convertValueForSchemaType(cleanField, raw, schemaType, clock = clock))
+            toBsonValue(CompassPipelineSerializer.convertValueForSchemaType(cleanField, raw, schemaType, timezone = timezone, clock = clock))
 
         return when (cond.operator) {
             JoinConditionOperator.EQ -> BsonDocument(cleanField, typed(cond.rawValue))
@@ -210,7 +211,8 @@ object BidirectionalPreFilterJoinEngine {
         sort: BsonDocument = BsonDocument(),
         resultLimit: Int? = joinSpec.limitOption,
         targetPreFilterCap: Int = TARGET_PREFILTER_LIMIT,
-        clock: java.time.Clock = java.time.Clock.systemUTC()
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): PreFilterExecutionResult {
         if (!CompassPipelineSerializer.hasValidJoinKeys(joinSpec)) {
             return PreFilterExecutionResult.FallbackToLookup("JoinSpec has no valid join key pairs")
@@ -235,7 +237,7 @@ object BidirectionalPreFilterJoinEngine {
 
         joinSpec.targets.forEachIndexed { idx, target ->
             val (primaryPair, _) = cleanedTargetsPairs[idx]
-            val targetCondClauses = target.conditions.mapNotNull { buildSchemaAwareConditionClause(it, target.fieldTypes, clock) }
+            val targetCondClauses = target.conditions.mapNotNull { buildSchemaAwareConditionClause(it, target.fieldTypes, clock, timezone) }
 
             if (target.excludeUnmatched &&
                 targetCondClauses.isNotEmpty() &&
@@ -280,7 +282,7 @@ object BidirectionalPreFilterJoinEngine {
         val baseClauses = mutableListOf<BsonDocument>()
         if (!topFilter.isEmpty()) baseClauses.add(topFilter)
         joinSpec.baseConditions.mapNotNullTo(baseClauses) {
-            buildSchemaAwareConditionClause(it, joinSpec.leftFieldTypes, clock)
+            buildSchemaAwareConditionClause(it, joinSpec.leftFieldTypes, clock, timezone)
         }
         baseClauses.addAll(basePinpointClauses)
 
@@ -338,7 +340,7 @@ object BidirectionalPreFilterJoinEngine {
                     emptyList()
                 } else {
                     val targetCondClauses = target.conditions.mapNotNull {
-                        buildSchemaAwareConditionClause(it, target.fieldTypes, clock)
+                        buildSchemaAwareConditionClause(it, target.fieldTypes, clock, timezone)
                     }
                     val inClause = BsonDocument(primaryPair.foreignField, BsonDocument("\$in", BsonArray(baseKeys)))
                     val batchFilter = combineFilterClauses(listOf(inClause) + targetCondClauses)
@@ -383,7 +385,7 @@ object BidirectionalPreFilterJoinEngine {
                 for (candIdx in seenCandidateIndices) {
                     val childDoc = targetDocs[candIdx]
                     if (MultiKeyJoinFilterEngine.childMatchesRemainingPairs(parent, childDoc, remainingPairs, sourcePathResolver) &&
-                        matchesConditionsSchemaAware(childDoc, target.conditions, target.fieldTypes)
+                        matchesConditionsSchemaAware(childDoc, target.conditions, target.fieldTypes, clock, timezone)
                     ) {
                         matchedChildren.add(childDoc)
                     }
@@ -482,7 +484,9 @@ object BidirectionalPreFilterJoinEngine {
     private fun matchesConditionsSchemaAware(
         doc: BsonDocument,
         conditions: List<JoinCondition>,
-        fieldTypes: Map<String, String>
+        fieldTypes: Map<String, String>,
+        clock: java.time.Clock = java.time.Clock.systemUTC(),
+        timezone: DateMacroResolver.MacroTimezone = DateMacroResolver.currentTimezone()
     ): Boolean {
         for (cond in conditions) {
             val field = CompassPipelineSerializer.stripUiCollectionPrefix(cond.field)
@@ -491,7 +495,7 @@ object BidirectionalPreFilterJoinEngine {
             val vals = MultiKeyJoinFilterEngine.extractFlattenedValues(doc, field)
             val schemaType = fieldTypes[field] ?: fieldTypes[field.substringAfterLast('.')]
             fun typed(raw: String): BsonValue =
-                toBsonValue(CompassPipelineSerializer.convertValueForSchemaType(field, raw, schemaType))
+                toBsonValue(CompassPipelineSerializer.convertValueForSchemaType(field, raw, schemaType, timezone = timezone, clock = clock))
 
             val ok = when (cond.operator) {
                 JoinConditionOperator.IS_NOT_EMPTY -> vals.any { v ->
